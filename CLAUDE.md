@@ -153,6 +153,17 @@ The owner left these to the assistant. Each is a ruling, recorded on 2026-11-30.
 - Implementer agents never run `git commit`.
 - They stage only their own paths (`git add <paths>`, never `git add -A`). They report the exact commit message and the file list.
 - The controller shows the owner the task's review result together with that commit, and commits only after the owner says yes. One approval covers one commit.
+- **Where the owner answers** (owner decision, 2026-12-01): the worker chat asks the owner directly, in its own chat, for every commit and push. The coordinator session does not ask again; it gets a one-line notice afterwards with the SHA. A relayed approval from another session is never an approval.
+
+### Task workflow (owner decisions, 2026-12-01)
+
+- Every task's gate file is generated from its brief's test names, then task-specific gates are added by hand.
+- Every gate check is tested against a planted failure when it is written, before it is trusted.
+- The test gate reruns the unit tests itself; it never reads results left over from an earlier run.
+- Gate commands run under bash, never `cmd.exe`.
+- The "no username or local paths" scan is automatic. It looks the username up at run time, so it is never written to a file. It tests itself on a planted path, and it runs before every commit (staged files) and every push (all history).
+- Implementers run the unit tests and the build only. The controller runs the Forge and Fabric GameTests during its own verification.
+- Every review dispatch states that the rules in this file are requirements, so a gap against one is Important, not Minor.
 
 ### Lazy registration (the zero-effect rule)
 
