@@ -44,6 +44,8 @@ dependencies {
     // Coexistence run only; not a dependency of the published jar.
     modCoexistenceRuntimeOnly "maven.modrinth:architectury-api:${coexist_architectury_fabric_version}"
 
+    // Annotations only (javax.annotation.Nullable in the common sources); Minecraft ships it at runtime.
+    compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
     testImplementation "net.fabricmc:fabric-loader-junit:${fabric_loader_version}"
     testImplementation "org.junit.jupiter:junit-jupiter:5.11.4"
     testRuntimeOnly "org.junit.platform:junit-platform-launcher:1.11.4"
@@ -107,7 +109,14 @@ tasks.matching { gameTestRunDirs.containsKey(it.name) || it.name == 'runServer' 
 }
 
 test {
-    useJUnitPlatform()
+    useJUnitPlatform {
+        // Benchmarks only run on request:
+        // ./gradlew :fabric:test -PincludeBenchmarks --tests "*ComponentDecodeBenchmarkTest"
+        if (!project.hasProperty("includeBenchmarks")) {
+            excludeTags "benchmark"
+        }
+    }
+    testLogging.showStandardStreams = project.hasProperty("includeBenchmarks")
 }
 
 jar {

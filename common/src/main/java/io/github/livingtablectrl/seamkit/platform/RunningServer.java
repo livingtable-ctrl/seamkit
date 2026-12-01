@@ -48,7 +48,9 @@ public final class RunningServer {
     /** Isolated so the client class is only touched on a physical client. */
     private static final class Client {
         static Optional<RegistryAccess> connectionRegistries() {
-            ClientPacketListener connection = Minecraft.getInstance().getConnection();
+            Minecraft minecraft = Minecraft.getInstance();
+            // Null before the client has started (and under JUnit, which reports the client environment).
+            ClientPacketListener connection = minecraft == null ? null : minecraft.getConnection();
             return connection == null ? Optional.empty() : Optional.of(connection.registryAccess());
         }
     }
