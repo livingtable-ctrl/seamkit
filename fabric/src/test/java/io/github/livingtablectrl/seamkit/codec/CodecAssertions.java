@@ -1,0 +1,48 @@
+package io.github.livingtablectrl.seamkit.codec;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+
+import io.netty.buffer.ByteBuf;
+import io.netty.buffer.Unpooled;
+import java.util.function.BiConsumer;
+
+/** Shared round-trip assertion for codec tests. */
+final class CodecAssertions {
+    private CodecAssertions() {}
+
+    /**
+     * Encodes the value, decodes it again, and asserts the result equals the input and no bytes are left over.
+     */
+    static <V> void assertRoundTrip(StreamCodec<? super ByteBuf, V> codec, V value) {
+        assertRoundTrip(codec, value, (expected, actual) -> assertEquals(expected, actual));
+    }
+
+    /** Same as {@link #assertRoundTrip(StreamCodec, Object)} with a custom equality assertion (for arrays). */
+    static <V> void assertRoundTrip(
+            StreamCodec<? super ByteBuf, V> codec, V value, BiConsumer<V, V> assertSame) {
+        ByteBuf buf = Unpooled.buffer();
+        try {
+            codec.encode(buf, value);
+            V decoded = codec.decode(buf);
+            assertSame.accept(value, decoded);
+            assertEquals(0, buf.readableBytes(), "bytes left unread after decode");
+        } finally {
+            buf.release();
+        }
+    }
+
+    /**
+     * Asserts the action fails with an {@code AssertionFailedError}. Matched by class name because the JUnit
+     * launcher and the Fabric test class loader each hold their own copy of the opentest4j classes, so
+     * {@code assertThrows(AssertionFailedError.class, ...)} cannot see the other copy's instances.
+     */
+    static void assertFailsAssertion(Runnable action) {
+        try {
+            action.run();
+        } catch (AssertionError e) {
+            assertEquals("org.opentest4j.AssertionFailedError", e.getClass().getName());
+            return;
+        }
+        throw new IllegalStateException("expected the round-trip assertion to fail, but it passed");
+    }
+}
