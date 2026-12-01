@@ -9,7 +9,7 @@ Seam Kit is an MIT library mod for Minecraft 1.20.1. It targets Forge 47.x, and 
 
 The first real user is an unofficial 1.20.1 port of Bibliocraft Legacy.
 
-**Design:** `../docs/specs/2026-11-30-seam-kit-design.md` (revision 2, approved). Where these rules differ from it, these rules win; see "Rule-driven design changes" at the end.
+**Design:** `docs/specs/2026-11-30-seam-kit-design.md` (revision 2, approved). Where these rules differ from it, these rules win; see "Rule-driven design changes" at the end.
 
 **Current plan:** `../docs/superpowers/plans/2026-11-30-seam-kit-foundations.md`.
 
@@ -39,7 +39,7 @@ Each module also has a `testmod` source set: the test mod `seamkit_testmod`.
 - Keep every GameTest in the one class `SeamGameTests`.
 - Why: Forge looks the structure up as `minecraft:<lowercase class name>.empty`.
 - `:forge:checkSingleGameTestClass` fails the build if a second class uses `@GameTest`.
-- Write each test as `@GameTest(` at the start of its own line.
+- Write each test as `@GameTest(` at the start of its own line. `checkGameTestStyle` (part of `check`, and run before every GameTest run) fails the build otherwise.
 - Every GameTest run fails unless the number of tests that ran equals the number of `@GameTest(` lines in `SeamGameTests.java`, and all of them passed. The check is `gradle/gametest-verify.gradle`. It closes the "exit 0 with 0 tests" false pass.
 - The Forge coexistence run sets `-Dseamkit.test.coexistence=true`. With it, the save-guard tests skip only the ForgeCaps and exact-key checks, which NeoBackports and FFAPI trip themselves. The "no seamkit in the tag" checks stay on every run.
 
@@ -47,6 +47,7 @@ Each module also has a `testmod` source set: the test mod `seamkit_testmod`.
 |---|---|
 | Build everything (includes `check`) | `./gradlew build` |
 | Unit tests (JUnit 5 via `fabric-loader-junit`, which exercises the common code) | `./gradlew test`; the tests live in `:fabric:test` |
+| Build-logic tests (the GameTest source checks in `buildSrc`) | `./gradlew -p buildSrc test` |
 | Forge game tests (expect "All N required tests passed") | `./gradlew :forge:runGameTestServer` |
 | Fabric game tests (report: `fabric/build/gametest-report.xml`) | `./gradlew :fabric:runGametest` |
 | Coexistence game tests, Forge (NeoBackports, Architectury, Connector, FFAPI) | `./gradlew :forge:runCoexistenceGameTestServer` |
@@ -163,7 +164,16 @@ The owner left these to the assistant. Each is a ruling, recorded on 2026-11-30.
 - Gate commands run under bash, never `cmd.exe`.
 - The "no username or local paths" scan is automatic. It looks the username up at run time, so it is never written to a file. It tests itself on a planted path, and it runs before every commit (staged files) and every push (all history).
 - Implementers run the unit tests and the build only. The controller runs the Forge and Fabric GameTests during its own verification.
-- Every review dispatch states that the rules in this file are requirements, so a gap against one is Important, not Minor.
+- Review findings are rated on five levels:
+  - **Critical:** item data loss or corruption, a crash or kick loop, or a break of a Hard rule (mixins, zero-effect, copied code, a local path or username in a commit).
+  - **High:** wrong behaviour, a missed requirement, a gap against any rule in this file, or a check that cannot fail.
+  - **Medium:** works but is fragile: an unhandled edge case, a missing test for a stated case, a misleading error.
+  - **Low:** wording, Javadoc, naming, formatting, line length.
+  - **Informational:** a note, not a defect. It is recorded, and acted on if it points at one.
+- Every review dispatch states that the rules in this file are requirements, so a gap against one is at least High.
+- Every Critical, High, Medium and Low finding is fixed. Nothing is deferred to a later review.
+  - Critical, High and Medium findings go through the full fix loop, with a fresh re-review each round.
+  - When a re-review finds only Low or Informational items, they are fixed in one final polish round, checked by a short scoped look instead of another full loop.
 
 ### Lazy registration (the zero-effect rule)
 
