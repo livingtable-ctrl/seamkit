@@ -59,6 +59,19 @@ class GameTestActionsTest {
     }
 
     @Test
+    void forgeRunFailsWhenCompleteLineMissingOrWrong() throws IOException {
+        File source = fourTests();
+        File noComplete = write("nocomplete/latest.log", "[x] All 4 required tests passed :)\n");
+        File wrongComplete = write("wrongcomplete/latest.log",
+                "[x] ===== 3 GAME TESTS COMPLETE =====\n[x] All 4 required tests passed :)\n");
+        for (File log : new File[] {noComplete, wrongComplete}) {
+            assertFails(new GameTestActions.VerifyForgeRun(source, log),
+                    "GameTest run did not report 'All 4 required tests passed' (4 = @GameTest methods in "
+                            + "SeamGameTests). Look for a mod loading error in " + log + ".");
+        }
+    }
+
+    @Test
     void fabricRunPassesWithAllCases() throws IOException {
         File report = write("report.xml", report("<testcase name=\"a\"/>", "<testcase name=\"b\"/>",
                 "<testcase name=\"c\"/>", "<testcase name=\"d\"/>"));

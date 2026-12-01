@@ -42,6 +42,7 @@ final class GameTestActions {
             }
         }
     }
+
     /**
      * checkSingleGameTestClass: no file in {@code sources} but the expected one uses @GameTest. {@code sources} is the
      * same file collection the task declares as its inputs (a file tree, so Gradle's default excludes apply), and it
