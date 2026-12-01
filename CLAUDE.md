@@ -22,12 +22,12 @@ The first real user is an unofficial 1.20.1 port of Bibliocraft Legacy.
 
 ## Commands
 
-Status: confirmed 2026-12-01 against the Task 1 root commit `256f729` (all four commands below were run and pass).
+Status: confirmed 2026-12-01 against commit `48a1961` (Task 2). Every command below was run and passes.
 
 **Layout:** MultiLoader-Template, branch `1.20.1`, template commit `d6b81d85` (recorded in `README.md`). Gradle wrapper 8.11. Three modules:
 
 - `common` is vanilla 1.20.1, built with ModDevGradle `legacyforge` 2.0.77 in vanilla mode.
-- `forge` is ModDevGradle `legacyforge` 2.0.77 on Forge `47.1.0` (the floor; the dependency range is `[47.1.0,)`).
+- `forge` is ModDevGradle `legacyforge` 2.0.77 on Forge `47.1.3` (the floor; the dependency range is `[47.1.3,)`). It was raised from 47.1.0 because NeoBackports and Forgified Fabric API, from the coexistence set, need 47.1.3 or newer.
 - `fabric` is Fabric Loom 1.9.2 with Fabric Loader 0.20.1 and Fabric API `0.92.6+1.20.1`.
 - The pinned versions live in `gradle.properties`, and the plugin versions are applied from `settings.gradle`.
 
@@ -39,15 +39,18 @@ Each module also has a `testmod` source set: the test mod `seamkit_testmod`.
 - Keep every GameTest in the one class `SeamGameTests`.
 - Why: Forge looks the structure up as `minecraft:<lowercase class name>.empty`.
 - `:forge:checkSingleGameTestClass` fails the build if a second class uses `@GameTest`.
+- Write each test as `@GameTest(` at the start of its own line.
+- Every GameTest run fails unless the number of tests that ran equals the number of `@GameTest(` lines in `SeamGameTests.java`, and all of them passed. The check is `gradle/gametest-verify.gradle`. It closes the "exit 0 with 0 tests" false pass.
+- The Forge coexistence run sets `-Dseamkit.test.coexistence=true`. With it, the save-guard tests skip only the ForgeCaps and exact-key checks, which NeoBackports and FFAPI trip themselves. The "no seamkit in the tag" checks stay on every run.
 
 | Purpose | Command |
 |---|---|
 | Build everything (includes `check`) | `./gradlew build` |
-| Unit tests (JUnit 5 via `fabric-loader-junit`, which exercises the common code) | `./gradlew test`; the tests live in `:fabric:test` (no tests yet after Task 1) |
+| Unit tests (JUnit 5 via `fabric-loader-junit`, which exercises the common code) | `./gradlew test`; the tests live in `:fabric:test` |
 | Forge game tests (expect "All N required tests passed") | `./gradlew :forge:runGameTestServer` |
 | Fabric game tests (report: `fabric/build/gametest-report.xml`) | `./gradlew :fabric:runGametest` |
-| Coexistence game tests (from Task 2), Forge | `./gradlew :forge:runCoexistenceGameTestServer` |
-| Coexistence game tests (from Task 2), Fabric | `./gradlew :fabric:runCoexistenceGametest` |
+| Coexistence game tests, Forge (NeoBackports, Architectury, Connector, FFAPI) | `./gradlew :forge:runCoexistenceGameTestServer` |
+| Coexistence game tests, Fabric (Architectury) | `./gradlew :fabric:runCoexistenceGametest` |
 
 **Toolchain:**
 

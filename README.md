@@ -7,7 +7,7 @@ Seam Kit gives mods backported to Minecraft 1.20.1 loader-neutral stand-ins for 
 
 The kit uses no mixins and no interface injection, and it does nothing until another mod calls into it.
 
-Design: the spec is `docs/specs/2026-11-30-seam-kit-design.md` (revision 2). It is not published in this repository yet.
+Design: [the Seam Kit design spec](docs/specs/2026-11-30-seam-kit-design.md) (revision 2, approved).
 
 ## Building
 
