@@ -1,0 +1,102 @@
+plugins {
+    id 'multiloader-loader'
+    id 'net.neoforged.moddev.legacyforge'
+}
+
+legacyForge {
+    version = "${minecraft_version}-${forge_version}"
+
+    parchment {
+        minecraftVersion = parchment_minecraft
+        mappingsVersion = parchment_version
+    }
+    addModdingDependenciesTo(sourceSets.testmod)
+
+    runs {
+        client {
+            client()
+        }
+        server {
+            server()
+        }
+        // ./gradlew :forge:runGameTestServer
+        gameTestServer {
+            type = 'gameTestServer'
+            sourceSet = sourceSets.testmod
+            gameDirectory = file('build/gametest')
+            // Forge files tests under the "minecraft" namespace unless the annotation (Forge-only) says otherwise.
+            systemProperty 'forge.enabledGameTestNamespaces', 'seamkit_testmod,minecraft'
+        }
+    }
+
+    mods {
+        "${mod_id}" {
+            sourceSet sourceSets.main
+        }
+        seamkit_testmod {
+            sourceSet sourceSets.testmod
+        }
+    }
+}
+
+// The ONE GameTest class (simple name). Forge resolves @GameTest(template = "empty") to
+// minecraft:<test class, lowercase>.empty, Fabric to minecraft:empty. Common ships the Fabric name;
+// the copy below adds the Forge one, derived from this name. Enforced by checkSingleGameTestClass.
+def gameTestClass = 'SeamGameTests'
+def gameTestSrcDir = project(":common").file("src/testmod/java")
+
+tasks.named("processTestmodResources", ProcessResources) {
+    from(project(":common").file("src/testmod/resources/data/minecraft/structures/empty.nbt")) {
+        into "data/minecraft/structures"
+        rename { "${gameTestClass.toLowerCase(Locale.ROOT)}.empty.nbt" }
+    }
+}
+
+// Fails the build if the one-GameTest-class rule above is broken, instead of Forge silently
+// not finding the structure at test time.
+tasks.register("checkSingleGameTestClass") {
+    group = 'verification'
+    description = 'Fails if @GameTest is used outside the single test class the Forge structure copy is named for.'
+    inputs.dir(gameTestSrcDir)
+    doLast {
+        def expected = "${gameTestClass}.java"
+        def files = fileTree(gameTestSrcDir) { include '**/*.java' }.files
+        def problems = []
+        if (!files.any { it.name == expected }) {
+            problems << "${expected} is missing."
+        }
+        files.findAll { it.name != expected && it.text.contains('@GameTest') }.each {
+            problems << "${it} uses @GameTest."
+        }
+        if (problems) {
+            throw new GradleException(
+                    "Forge GameTest naming rule broken:\n  " + problems.join("\n  ") +
+                    "\nForge looks up @GameTest(template = \"empty\") as minecraft:<test class lowercase>.empty, " +
+                    "and forge/build.gradle copies empty.nbt under the name '${gameTestClass.toLowerCase(Locale.ROOT)}.empty.nbt' only. " +
+                    "Keep every @GameTest in ${expected}. If you rename the class or add another GameTest class, " +
+                    "change 'gameTestClass' in forge/build.gradle and add one structure copy per class.")
+        }
+    }
+}
+tasks.named('check') { dependsOn 'checkSingleGameTestClass' }
+tasks.matching { it.name == 'runGameTestServer' }.configureEach { dependsOn 'checkSingleGameTestClass' }
+
+// Dedicated-server runs refuse to start without an accepted EULA.
+tasks.matching { it.name == 'runGameTestServer' || it.name == 'runServer' }.configureEach {
+    doFirst {
+        def dir = it.name == 'runGameTestServer' ? file('build/gametest') : file('run')
+        dir.mkdirs()
+        new File(dir, 'eula.txt').text = 'eula=true\n'
+    }
+}
+
+dependencies {
+    compileOnly project(":common")
+}
+
+jar {
+    finalizedBy('reobfJar')
+    manifest.attributes([
+            'Automatic-Module-Name': 'io.github.livingtablectrl.seamkit'
+    ])
+}

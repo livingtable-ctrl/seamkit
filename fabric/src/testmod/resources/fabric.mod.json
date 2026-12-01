@@ -1,0 +1,21 @@
+{
+    "schemaVersion": 1,
+    "id": "seamkit_testmod",
+    "version": "0.1.0",
+    "name": "Seam Kit Test Mod",
+    "description": "GameTests for Seam Kit. Not for release.",
+    "license": "MIT",
+    "environment": "*",
+    "entrypoints": {
+        "main": [
+            "io.github.livingtablectrl.seamkit.testmod.fabric.SeamTestModFabric"
+        ],
+        "fabric-gametest": [
+            "io.github.livingtablectrl.seamkit.testmod.SeamGameTests"
+        ]
+    },
+    "depends": {
+        "seamkit": "*",
+        "fabric-api": "*"
+    }
+}

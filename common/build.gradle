@@ -1,0 +1,47 @@
+plugins {
+    id 'multiloader-common'
+    id 'net.neoforged.moddev.legacyforge'
+}
+
+sourceSets {
+    testmod
+}
+
+legacyForge {
+    mcpVersion = minecraft_version
+    parchment {
+        minecraftVersion = parchment_minecraft
+        mappingsVersion = parchment_version
+    }
+    addModdingDependenciesTo(sourceSets.testmod)
+}
+
+dependencies {
+    testmodImplementation sourceSets.main.output
+}
+
+configurations {
+    commonJava {
+        canBeResolved = false
+        canBeConsumed = true
+    }
+    commonResources {
+        canBeResolved = false
+        canBeConsumed = true
+    }
+    commonTestmodJava {
+        canBeResolved = false
+        canBeConsumed = true
+    }
+    commonTestmodResources {
+        canBeResolved = false
+        canBeConsumed = true
+    }
+}
+
+artifacts {
+    commonJava sourceSets.main.java.sourceDirectories.singleFile
+    commonResources sourceSets.main.resources.sourceDirectories.singleFile
+    commonTestmodJava sourceSets.testmod.java.sourceDirectories.singleFile
+    commonTestmodResources sourceSets.testmod.resources.sourceDirectories.singleFile
+}

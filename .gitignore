@@ -1,0 +1,29 @@
+# controller scratch workspace, never committed
+.superpowers/
+
+# gradle
+build/
+.gradle/
+run/
+
+# eclipse
+bin/
+*.launch
+.settings/
+.metadata/
+.classpath
+.project
+
+# idea
+out/
+*.ipr
+*.iws
+*.iml
+.idea/
+
+# vscode
+.vscode/
+
+# OS
+.DS_Store
+Thumbs.db

@@ -1,0 +1,79 @@
+plugins {
+    id 'multiloader-common'
+}
+
+configurations {
+    commonJava{
+        canBeResolved = true
+    }
+    commonResources{
+        canBeResolved = true
+    }
+}
+
+dependencies {
+    compileOnly(project(':common')) {
+        capabilities {
+            requireCapability "$group:$mod_id"
+        }
+    }
+    commonJava project(path: ':common', configuration: 'commonJava')
+    commonResources project(path: ':common', configuration: 'commonResources')
+}
+
+tasks.named('compileJava', JavaCompile) {
+    dependsOn(configurations.commonJava)
+    source(configurations.commonJava)
+}
+
+processResources {
+    dependsOn(configurations.commonResources)
+    from(configurations.commonResources)
+}
+
+tasks.named('javadoc', Javadoc).configure {
+    dependsOn(configurations.commonJava)
+    source(configurations.commonJava)
+}
+
+tasks.named('sourcesJar', Jar) {
+    dependsOn(configurations.commonJava)
+    from(configurations.commonJava)
+    dependsOn(configurations.commonResources)
+    from(configurations.commonResources)
+}
+
+// The test mod: common's testmod sources are compiled once per loader, next to the loader's own testmod sources.
+sourceSets {
+    testmod
+}
+
+configurations {
+    commonTestmodJava {
+        canBeResolved = true
+    }
+    commonTestmodResources {
+        canBeResolved = true
+    }
+    testmodImplementation.extendsFrom implementation
+}
+
+dependencies {
+    commonTestmodJava project(path: ':common', configuration: 'commonTestmodJava')
+    commonTestmodResources project(path: ':common', configuration: 'commonTestmodResources')
+    testmodImplementation sourceSets.main.output
+}
+
+tasks.named('compileTestmodJava', JavaCompile) {
+    dependsOn(configurations.commonTestmodJava)
+    source(configurations.commonTestmodJava)
+}
+
+tasks.named('processTestmodResources', ProcessResources) {
+    dependsOn(configurations.commonTestmodResources)
+    from(configurations.commonTestmodResources)
+}
+
+tasks.named('check') {
+    dependsOn 'testmodClasses'
+}

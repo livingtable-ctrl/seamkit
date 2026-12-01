@@ -1,0 +1,78 @@
+plugins {
+    id 'multiloader-loader'
+    id 'fabric-loom'
+}
+
+sourceSets {
+    testmod {
+        compileClasspath += sourceSets.main.compileClasspath
+        runtimeClasspath += sourceSets.main.runtimeClasspath
+    }
+}
+
+dependencies {
+    minecraft "com.mojang:minecraft:${minecraft_version}"
+    mappings loom.layered {
+        officialMojangMappings()
+        parchment("org.parchmentmc.data:parchment-${parchment_minecraft}:${parchment_version}@zip")
+    }
+    modImplementation "net.fabricmc:fabric-loader:${fabric_loader_version}"
+    modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_version}"
+
+    testImplementation "net.fabricmc:fabric-loader-junit:${fabric_loader_version}"
+    testImplementation "org.junit.jupiter:junit-jupiter:5.11.4"
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher:1.11.4"
+}
+
+loom {
+    runs {
+        client {
+            client()
+            setConfigName("Fabric Client")
+            ideConfigGenerated(true)
+            runDir("run")
+        }
+        server {
+            server()
+            setConfigName("Fabric Server")
+            ideConfigGenerated(true)
+            runDir("run")
+        }
+        // ./gradlew :fabric:runGametest
+        gametest {
+            inherit server
+            name "Game Test"
+            source sourceSets.testmod
+            vmArg "-Dfabric-api.gametest"
+            vmArg "-Dfabric-api.gametest.report-file=${project.layout.buildDirectory.get().asFile}/gametest-report.xml"
+            runDir "build/gametest"
+        }
+    }
+    mods {
+        "${mod_id}" {
+            sourceSet sourceSets.main
+        }
+        seamkit_testmod {
+            sourceSet sourceSets.testmod
+        }
+    }
+}
+
+// Dedicated-server runs refuse to start without an accepted EULA.
+tasks.matching { it.name == 'runGametest' || it.name == 'runServer' }.configureEach {
+    doFirst {
+        def dir = it.name == 'runGametest' ? file('build/gametest') : file('run')
+        dir.mkdirs()
+        new File(dir, 'eula.txt').text = 'eula=true\n'
+    }
+}
+
+test {
+    useJUnitPlatform()
+}
+
+jar {
+    manifest.attributes([
+            'Automatic-Module-Name': 'io.github.livingtablectrl.seamkit.fabric'
+    ])
+}

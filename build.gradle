@@ -1,0 +1,4 @@
+plugins {
+    id 'fabric-loom' apply(false)
+    id 'net.neoforged.moddev.legacyforge' apply(false)
+}

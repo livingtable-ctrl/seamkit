@@ -1,0 +1,33 @@
+# Seam Kit
+
+Seam Kit gives mods backported to Minecraft 1.20.1 loader-neutral stand-ins for 1.21 APIs. It runs on Forge 47.x
+(including NeoForge 47.1.x, which boots the Forge jar) and on Fabric with Fabric API 0.92.6 or newer.
+
+> **0.x is unstable.** Every 0.x minor release is breaking. Depend on a range such as `[0.1,0.2)`.
+
+The kit uses no mixins and no interface injection, and it does nothing until another mod calls into it.
+
+Design: the spec is `docs/specs/2026-11-30-seam-kit-design.md` (revision 2). It is not published in this repository yet.
+
+## Building
+
+Needs JDK 17.
+
+```
+./gradlew build
+./gradlew :forge:runGameTestServer
+./gradlew :fabric:runGametest
+```
+
+The two GameTest runs start a dedicated server with the `seamkit_testmod` test mod and fail the build if a
+required test fails.
+
+## Build skeleton
+
+The Gradle layout (`common`, `forge`, `fabric`, `buildSrc`) started from
+[MultiLoader-Template](https://github.com/jaredlll08/MultiLoader-Template), branch `1.20.1`, commit
+`d6b81d85d63566cbe5e67fd2f246f1441cccf686` (CC0).
+
+## Licence
+
+MIT. See [LICENSE](LICENSE).

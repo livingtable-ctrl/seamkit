@@ -1,0 +1,16 @@
+modLoader = "javafml"
+loaderVersion = "[47,)"
+license = "MIT"
+
+[[mods]]
+modId = "seamkit_testmod"
+version = "0.1.0"
+displayName = "Seam Kit Test Mod"
+description = '''GameTests for Seam Kit. Not for release.'''
+
+[[dependencies.seamkit_testmod]]
+modId = "seamkit"
+mandatory = true
+versionRange = "[0.1,0.2)"
+ordering = "AFTER"
+side = "BOTH"

@@ -1,0 +1,31 @@
+{
+    "schemaVersion": 1,
+    "id": "seamkit",
+    "version": "${version}",
+    "name": "${mod_name}",
+    "description": "${description}",
+    "authors": [
+        "${mod_author}"
+    ],
+    "contact": {
+        "homepage": "https://github.com/livingtable-ctrl/seamkit",
+        "sources": "https://github.com/livingtable-ctrl/seamkit",
+        "issues": "https://github.com/livingtable-ctrl/seamkit/issues"
+    },
+    "license": "${license}",
+    "environment": "*",
+    "entrypoints": {
+        "main": [
+            "io.github.livingtablectrl.seamkit.fabric.SeamKitFabric"
+        ],
+        "client": [
+            "io.github.livingtablectrl.seamkit.fabric.SeamKitFabricClient"
+        ]
+    },
+    "depends": {
+        "fabricloader": ">=0.14.21",
+        "fabric-api": ">=${fabric_version}",
+        "minecraft": "${minecraft_version}",
+        "java": ">=${java_version}"
+    }
+}
