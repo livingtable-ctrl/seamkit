@@ -1,6 +1,5 @@
 package io.github.livingtablectrl.seamkit.testmod;
 
-import io.github.livingtablectrl.seamkit.SeamKit;
 import io.github.livingtablectrl.seamkit.platform.Services;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
@@ -30,7 +29,8 @@ public class SeamGameTests {
 
     @GameTest(template = "empty")
     public static void kitLoads(GameTestHelper h) {
-        h.assertTrue(SeamKit.MOD_ID.equals("seamkit"), "mod id should be seamkit");
+        h.assertTrue(Services.PLATFORM.isModLoaded("seamkit"), "seamkit should be loaded");
+        h.assertTrue(Services.PLATFORM.isModLoaded("seamkit_testmod"), "seamkit_testmod should be loaded");
         h.succeed();
     }
 
@@ -51,7 +51,8 @@ public class SeamGameTests {
         chest.setItem(0, new ItemStack(Items.STONE));
         CompoundTag tag = chest.saveWithoutMetadata();
         if (!COEXISTENCE) {
-            h.assertTrue(tag.getAllKeys().equals(Set.of("Items")), "chest tag keys should be exactly [Items], was " + tag);
+            h.assertTrue(tag.getAllKeys().equals(Set.of("Items")),
+                    "chest tag keys should be exactly [Items], was " + tag);
             h.assertTrue(!tag.toString().contains("ForgeCaps"), "chest tag has ForgeCaps: " + tag);
         }
         h.assertTrue(!tag.toString().contains("seamkit"), "chest tag mentions seamkit: " + tag);

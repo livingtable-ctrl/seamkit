@@ -26,4 +26,17 @@ public interface SeamPlatform {
      * @return the registry access, or empty when neither exists
      */
     Optional<RegistryAccess> currentRegistryAccess();
+
+    /**
+     * Whether a mod with this id is loaded. Internal: for the kit's own use (its tests and diagnostics), not a
+     * stable API for other mods. It only reads loader state.
+     *
+     * <p>When the answer is valid: on Forge, from the moment mod discovery has finished (before Forge has built
+     * its mod list the answer comes from the discovered mod files; a mod that is discovered but fails to load still
+     * counts there). On Fabric, at any time after the loader has started, since Fabric knows every mod up front.
+     *
+     * @param modId the mod id to look up
+     * @return true if the loader has that mod loaded
+     */
+    boolean isModLoaded(String modId);
 }

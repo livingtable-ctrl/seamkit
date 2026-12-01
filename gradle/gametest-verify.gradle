@@ -1,34 +1,44 @@
+import seamkit.build.GameTestActions
+
 // Shared by the forge and fabric builds. A GameTest run that exits 0 without running every test is a false pass,
 // so each run task is checked afterwards against the number of @GameTest methods in SeamGameTests.java.
-ext.expectedGameTestCount = {
-    def src = rootProject.file('common/src/testmod/java/io/github/livingtablectrl/seamkit/testmod/SeamGameTests.java')
-    return src.readLines().count { it =~ /^\s*@GameTest\(/ }
+def gameTestSource = rootProject.file(
+        'common/src/testmod/java/io/github/livingtablectrl/seamkit/testmod/SeamGameTests.java')
+
+// The count depends on a style rule (CLAUDE.md, "GameTest rules"): write each test as @GameTest( at the start of its
+// own line, with nothing after the annotation. A test written any other way (one line with the method, a bare
+// @GameTest, or the fully-qualified annotation) would not be counted, and the run would then report a confusing
+// count mismatch. checkGameTestStyle below fails first, with the real reason. The reading of the source (comments
+// and literal contents ignored) lives in buildSrc, GameTestSource, shared with checkSingleGameTestClass.
+//
+// Every task action here is a buildSrc class (GameTestActions) holding only Files taken now, never a closure: a
+// script closure run under the configuration cache cannot reach its script.
+
+// Fast and standalone, so every GameTest run and `check` can depend on it without starting the game.
+tasks.register('checkGameTestStyle') {
+    group = 'verification'
+    description = 'Fails unless SeamGameTests.java writes each @GameTest( at the start of its own line.'
+    inputs.file(gameTestSource)
+    doLast(new GameTestActions.CheckStyle(gameTestSource))
 }
+tasks.named('check') { dependsOn 'checkGameTestStyle' }
 
 // Forge: the server log must say "N GAME TESTS COMPLETE" and "All N required tests passed", N = expected.
 ext.verifyForgeGameTestRun = { Task runTask, File gameDir ->
     def log = new File(gameDir, 'logs/latest.log')
-    runTask.doFirst { log.delete() }
-    runTask.doLast {
-        def expected = expectedGameTestCount()
-        def text = log.exists() ? log.text : ''
-        if (!(text =~ /=+ ${expected} GAME TESTS COMPLETE/) || !(text =~ /All ${expected} required tests passed/)) {
-            throw new GradleException("GameTest run did not report 'All ${expected} required tests passed' " +
-                    "(${expected} = @GameTest methods in SeamGameTests). Look for a mod loading error in ${log}.")
-        }
-    }
+    runTask.dependsOn 'checkGameTestStyle'
+    runTask.doFirst(new GameTestActions.DeleteFile(log))
+    runTask.doLast(new GameTestActions.VerifyForgeRun(gameTestSource, log))
 }
 
 // Fabric: the report XML must hold exactly N test cases and no failure.
 ext.verifyFabricGameTestRun = { Task runTask, File report ->
-    runTask.doFirst { report.delete() }
-    runTask.doLast {
-        def expected = expectedGameTestCount()
-        def text = report.exists() ? report.text : ''
-        def ran = (text =~ /<testcase /).count
-        if (ran != expected || text.contains('<failure') || text.contains('<error')) {
-            throw new GradleException("GameTest report ${report} has ${ran} tests (expected ${expected}) " +
-                    "or contains failures.")
-        }
-    }
+    runTask.dependsOn 'checkGameTestStyle'
+    runTask.doFirst(new GameTestActions.DeleteFile(report))
+    runTask.doLast(new GameTestActions.VerifyFabricRun(gameTestSource, report))
+}
+
+// Dedicated-server runs refuse to start without an accepted EULA in their game directory.
+ext.acceptEula = { Task runTask, File gameDir ->
+    runTask.doFirst(new GameTestActions.AcceptEula(gameDir))
 }

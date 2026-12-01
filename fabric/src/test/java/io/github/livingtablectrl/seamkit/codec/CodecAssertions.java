@@ -1,6 +1,7 @@
 package io.github.livingtablectrl.seamkit.codec;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
@@ -64,10 +65,21 @@ final class CodecAssertions {
      * {@code assertThrows(AssertionFailedError.class, ...)} cannot see the other copy's instances.
      */
     static void assertFailsAssertion(Runnable action) {
+        assertFailsAssertion(action, "");
+    }
+
+    /**
+     * Like {@link #assertFailsAssertion(Runnable)}, and also requires the failure message to contain the given
+     * text, so a failure from a different assertion does not satisfy the expectation.
+     */
+    static void assertFailsAssertion(Runnable action, String messageContains) {
         try {
             action.run();
         } catch (AssertionError e) {
             assertEquals("org.opentest4j.AssertionFailedError", e.getClass().getName());
+            String message = String.valueOf(e.getMessage());
+            assertTrue(message.contains(messageContains),
+                    "failure message should contain \"" + messageContains + "\" but was: " + message);
             return;
         }
         throw new IllegalStateException("expected the round-trip assertion to fail, but it passed");

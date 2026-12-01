@@ -74,6 +74,69 @@ class SeamCodecsTest {
     }
 
     @Test
+    void maxIntCountRoundTrip() {
+        // The wire applies no upper bound on the count, as in 1.21's stream codecs.
+        assertRoundTrip(SeamCodecs.ITEM_STACK, new ItemStack(Items.STONE, Integer.MAX_VALUE), access,
+                SeamCodecsTest::assertStacksMatch);
+        assertRoundTrip(SeamCodecs.OPTIONAL_ITEM_STACK, new ItemStack(Items.STONE, Integer.MAX_VALUE), access,
+                SeamCodecsTest::assertStacksMatch);
+    }
+
+    @Test
+    void optionalTruncatedInputThrows() {
+        ItemStack tagged = new ItemStack(Items.DIAMOND_SWORD, 200);
+        tagged.getOrCreateTag().putInt("Damage", 5);
+        tagged.getOrCreateTag().putString("note", "hello");
+        assertEveryPrefixThrows(
+                buf -> SeamCodecs.OPTIONAL_ITEM_STACK.encode(buf, tagged), SeamCodecs.OPTIONAL_ITEM_STACK);
+        // The empty stack is the single byte 0; with no bytes at all the count cannot be read.
+        assertEveryPrefixThrows(
+                buf -> SeamCodecs.OPTIONAL_ITEM_STACK.encode(buf, ItemStack.EMPTY), SeamCodecs.OPTIONAL_ITEM_STACK);
+    }
+
+    @Test
+    void overLongComponentEncodeThrows() {
+        RegistryFriendlyByteBuf buf = newBuf();
+        // Vanilla 1.20.1 writeComponent allows 262144 characters of JSON, the same as the decode side.
+        Component huge = Component.literal("a".repeat(300000));
+        assertThrows(EncoderException.class, () -> SeamCodecs.COMPONENT.encode(buf, huge));
+        buf.release();
+    }
+
+    @Test
+    void maxLengthComponentRoundTrip() {
+        // Pins the boundary exactly: the JSON of a plain literal is its text plus the surrounding quotes.
+        int limit = 262144;
+        int overhead = Component.Serializer.toJson(Component.literal("")).length();
+        Component atLimit = Component.literal("a".repeat(limit - overhead));
+        assertEquals(limit, Component.Serializer.toJson(atLimit).length());
+        assertRoundTrip(SeamCodecs.COMPONENT, atLimit, access);
+        RegistryFriendlyByteBuf buf = newBuf();
+        Component overLimit = Component.literal("a".repeat(limit - overhead + 1));
+        assertThrows(EncoderException.class, () -> SeamCodecs.COMPONENT.encode(buf, overLimit));
+        buf.release();
+    }
+
+    @Test
+    void missingRegistryThrowsIllegalState() {
+        RegistryFriendlyByteBuf buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), RegistryAccess.EMPTY);
+        StreamCodec<RegistryFriendlyByteBuf, Item> registry = ByteBufCodecs.registry(Registries.ITEM);
+        StreamCodec<RegistryFriendlyByteBuf, Holder<Item>> holders = ByteBufCodecs.holderRegistry(Registries.ITEM);
+        Holder<Item> apple = BuiltInRegistries.ITEM.wrapAsHolder(Items.APPLE);
+        // A setup error on the local side, not malformed input: it is not wrapped in an encoder or decoder exception.
+        assertEquals(IllegalStateException.class,
+                assertThrows(IllegalStateException.class, () -> registry.encode(buf, Items.APPLE)).getClass());
+        assertEquals(IllegalStateException.class,
+                assertThrows(IllegalStateException.class, () -> holders.encode(buf, apple)).getClass());
+        buf.writeVarInt(0);
+        assertEquals(IllegalStateException.class,
+                assertThrows(IllegalStateException.class, () -> registry.decode(buf)).getClass());
+        assertEquals(IllegalStateException.class,
+                assertThrows(IllegalStateException.class, () -> holders.decode(buf)).getClass());
+        buf.release();
+    }
+
+    @Test
     void fullTagSurvives() {
         ItemStack sword = new ItemStack(Items.DIAMOND_SWORD);
         CompoundTag tag = sword.getOrCreateTag();

@@ -22,6 +22,10 @@ public final class SeamCodecs {
     /**
      * An item stack that must not be empty. Encoding an empty stack throws {@link EncoderException}; decoding a
      * count of 0, a negative count, an unknown item id, or the air item throws {@link DecoderException}.
+     *
+     * <p>The count has no upper bound: any positive count decodes, as in 1.21's stream codecs, and mods may
+     * raise the stack size above 99. 1.21's persistent codec does cap counts, so do not use this codec to validate
+     * stack sizes.
      */
     public static final StreamCodec<RegistryFriendlyByteBuf, ItemStack> ITEM_STACK = StreamCodec.of(
             (buf, stack) -> {
@@ -41,6 +45,8 @@ public final class SeamCodecs {
     /**
      * An item stack that may be empty, which is the single count byte 0. A non-empty count with the air item decodes
      * to {@link ItemStack#EMPTY}.
+     *
+     * <p>The count has no upper bound, like {@link #ITEM_STACK}; see there for why.
      */
     public static final StreamCodec<RegistryFriendlyByteBuf, ItemStack> OPTIONAL_ITEM_STACK = StreamCodec.of(
             (buf, stack) -> {
@@ -52,7 +58,11 @@ public final class SeamCodecs {
             },
             SeamCodecs::readStack);
 
-    /** A text component as vanilla's JSON string form. Decoding malformed or over-long input throws {@link DecoderException}. */
+    /**
+     * A text component as vanilla's JSON string form. Vanilla 1.20.1 limits the JSON to 262144 characters in both
+     * directions: encoding a longer component throws {@link EncoderException}, and decoding malformed or longer
+     * input throws {@link DecoderException}.
+     */
     public static final StreamCodec<RegistryFriendlyByteBuf, Component> COMPONENT = StreamCodec.of(
             (buf, component) -> buf.writeComponent(component),
             buf -> {
@@ -66,6 +76,9 @@ public final class SeamCodecs {
 
     private SeamCodecs() {}
 
+    // Forge deprecates the vanilla registries in favour of ForgeRegistries, which loader-neutral common code
+    // cannot use.
+    @SuppressWarnings("deprecation")
     private static void writeStack(RegistryFriendlyByteBuf buf, ItemStack stack) {
         int id = BuiltInRegistries.ITEM.getId(stack.getItem());
         // The item registry is defaulted: an unknown item answers air's id, so check the id maps back to the item.
@@ -78,6 +91,9 @@ public final class SeamCodecs {
     }
 
     /** Reads a stack; a count of 0 or the air item gives {@link ItemStack#EMPTY} (after consuming any tag). */
+    // Forge deprecates the vanilla registries in favour of ForgeRegistries, which loader-neutral common code
+    // cannot use.
+    @SuppressWarnings("deprecation")
     private static ItemStack readStack(RegistryFriendlyByteBuf buf) {
         int count = ByteBufCodecs.readVarInt(buf);
         if (count < 0) {

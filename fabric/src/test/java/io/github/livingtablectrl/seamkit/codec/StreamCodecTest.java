@@ -126,7 +126,8 @@ class StreamCodecTest {
         StreamCodec<ByteBuf, Pair> broken = StreamCodec.of(
                 (buf, v) -> buf.writeInt(v.first()), // second is never written
                 buf -> new Pair(buf.readInt(), "default"));
-        CodecAssertions.assertFailsAssertion(() -> assertRoundTrip(broken, new Pair(1, "kept")));
+        CodecAssertions.assertFailsAssertion(
+                () -> assertRoundTrip(broken, new Pair(1, "kept")), "expected:");
     }
 
     @Test
@@ -141,7 +142,8 @@ class StreamCodecTest {
                     int second = buf.readInt();
                     return new Ints(second, first);
                 });
-        CodecAssertions.assertFailsAssertion(() -> assertRoundTrip(broken, new Ints(1, 2)));
+        CodecAssertions.assertFailsAssertion(
+                () -> assertRoundTrip(broken, new Ints(1, 2)), "expected:");
     }
 
     @Test
@@ -152,7 +154,17 @@ class StreamCodecTest {
                     buf.writeInt(0);
                 },
                 ByteBuf::readInt);
-        CodecAssertions.assertFailsAssertion(() -> assertRoundTrip(broken, 5));
+        CodecAssertions.assertFailsAssertion(
+                () -> assertRoundTrip(broken, 5), "bytes left unread after decode");
+    }
+
+    @Test
+    void assertFailsAssertionChecksMessage() {
+        // The right failure with the right message satisfies the expectation.
+        CodecAssertions.assertFailsAssertion(() -> assertEquals(1, 2), "expected:");
+        // A failure with a different message does not.
+        assertThrows(AssertionError.class,
+                () -> CodecAssertions.assertFailsAssertion(() -> assertEquals(1, 2), "bytes left unread after decode"));
     }
 
     @Test

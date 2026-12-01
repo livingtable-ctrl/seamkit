@@ -45,10 +45,10 @@ dependencies {
     modCoexistenceRuntimeOnly "maven.modrinth:architectury-api:${coexist_architectury_fabric_version}"
 
     // Annotations only (javax.annotation.Nullable in the common sources); Minecraft ships it at runtime.
-    compileOnly 'com.google.code.findbugs:jsr305:3.0.2'
+    compileOnly "com.google.code.findbugs:jsr305:${jsr305_version}"
     testImplementation "net.fabricmc:fabric-loader-junit:${fabric_loader_version}"
-    testImplementation "org.junit.jupiter:junit-jupiter:5.11.4"
-    testRuntimeOnly "org.junit.platform:junit-platform-launcher:1.11.4"
+    testImplementation "org.junit.jupiter:junit-jupiter:${junit_version}"
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher:${junit_platform_version}"
 }
 
 // Shared by every GameTest run: same server, own report file and run directory under build/.
@@ -94,18 +94,17 @@ loom {
     }
 }
 
-// Dedicated-server runs refuse to start without an accepted EULA.
+// Each GameTest run is checked against SeamGameTests (gradle/gametest-verify.gradle).
 def gameTestRunDirs = [runGametest: 'build/gametest', runCoexistenceGametest: 'build/coexistence-gametest']
 apply from: rootProject.file('gradle/gametest-verify.gradle')
 tasks.matching { gameTestRunDirs.containsKey(it.name) }.configureEach {
-    verifyFabricGameTestRun(it, layout.buildDirectory.file(it.name == 'runGametest' ? 'gametest-report.xml' : 'coexistence-gametest-report.xml').get().asFile)
+    def reportName = it.name == 'runGametest' ? 'gametest-report.xml' : 'coexistence-gametest-report.xml'
+    verifyFabricGameTestRun(it, layout.buildDirectory.file(reportName).get().asFile)
 }
+
+// Dedicated-server runs refuse to start without an accepted EULA. The directory is resolved now, not in the action.
 tasks.matching { gameTestRunDirs.containsKey(it.name) || it.name == 'runServer' }.configureEach {
-    doFirst {
-        def dir = file(gameTestRunDirs.getOrDefault(it.name, 'run'))
-        dir.mkdirs()
-        new File(dir, 'eula.txt').text = 'eula=true\n'
-    }
+    acceptEula(it, file(gameTestRunDirs.getOrDefault(it.name, 'run')))
 }
 
 test {

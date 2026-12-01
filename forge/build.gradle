@@ -1,3 +1,5 @@
+import seamkit.build.GameTestActions
+
 plugins {
     id 'multiloader-loader'
     id 'net.neoforged.moddev.legacyforge'
@@ -84,31 +86,26 @@ tasks.named("processTestmodResources", ProcessResources) {
     }
 }
 
+// Every testmod source tree: the shared one, this module's, and Fabric's (the rule is the same for all of them).
+// One file collection, used both as the task's inputs and by its action, so both see the same files (default
+// excludes included). The action reads it when it runs, so a file added later is still seen with a reused
+// configuration cache.
+def gameTestSources = fileTree(gameTestSrcDir) { include '**/*.java' } +
+        fileTree(file("src/testmod/java")) { include '**/*.java' } +
+        fileTree(project(":fabric").file("src/testmod/java")) { include '**/*.java' }
+def gameTestExpectedFile = project(":common").file(
+        "src/testmod/java/io/github/livingtablectrl/seamkit/testmod/${gameTestClass}.java")
+
 // Fails the build if the one-GameTest-class rule above is broken, instead of Forge silently
 // not finding the structure at test time.
 tasks.register("checkSingleGameTestClass") {
     group = 'verification'
     description = 'Fails if @GameTest is used outside the single test class the Forge structure copy is named for.'
-    inputs.dir(gameTestSrcDir)
-    doLast {
-        def expected = "${gameTestClass}.java"
-        def files = fileTree(gameTestSrcDir) { include '**/*.java' }.files
-        def problems = []
-        if (!files.any { it.name == expected }) {
-            problems << "${expected} is missing."
-        }
-        files.findAll { it.name != expected && it.text.contains('@GameTest') }.each {
-            problems << "${it} uses @GameTest."
-        }
-        if (problems) {
-            throw new GradleException(
-                    "Forge GameTest naming rule broken:\n  " + problems.join("\n  ") +
-                    "\nForge looks up @GameTest(template = \"empty\") as minecraft:<test class lowercase>.empty, " +
-                    "and forge/build.gradle copies empty.nbt under the name '${gameTestClass.toLowerCase(Locale.ROOT)}.empty.nbt' only. " +
-                    "Keep every @GameTest in ${expected}. If you rename the class or add another GameTest class, " +
-                    "change 'gameTestClass' in forge/build.gradle and add one structure copy per class.")
-        }
-    }
+    inputs.files(gameTestSources)
+    inputs.file(gameTestExpectedFile).optional()
+    // Comments and literal contents are ignored; @GameTestHolder does not count. See GameTestActions.
+    doLast(new GameTestActions.CheckSingleClass(
+            gameTestSources, gameTestExpectedFile, rootProject.projectDir, gameTestClass))
 }
 tasks.named('check') { dependsOn 'checkSingleGameTestClass' }
 def gameTestRunDirs = [runGameTestServer: 'build/gametest', runCoexistenceGameTestServer: 'build/coexistence-gametest']
@@ -118,21 +115,15 @@ tasks.matching { gameTestRunDirs.containsKey(it.name) }.configureEach {
     verifyForgeGameTestRun(it, file(gameTestRunDirs[it.name]))
 }
 
-// Dedicated-server runs refuse to start without an accepted EULA.
+// Dedicated-server runs refuse to start without an accepted EULA. The directory is resolved now, not in the action.
 tasks.matching { gameTestRunDirs.containsKey(it.name) || it.name == 'runServer' }.configureEach {
-    doFirst {
-        def dir = file(gameTestRunDirs.getOrDefault(it.name, 'run'))
-        dir.mkdirs()
-        new File(dir, 'eula.txt').text = 'eula=true\n'
-    }
+    acceptEula(it, file(gameTestRunDirs.getOrDefault(it.name, 'run')))
 }
 
 // Remaps these Forge-obfuscated jars to the dev mappings, like modRuntimeOnly does for the main source set.
 def modCoexistence = obfuscation.createRemappingConfiguration(configurations.coexistenceRuntimeOnly)
 
 dependencies {
-    compileOnly project(":common")
-
     // Coexistence runs only; none of these is a dependency of the published jar.
     add(modCoexistence.name, "maven.modrinth:neobackports:${coexist_neobackports_version}")
     add(modCoexistence.name, "maven.modrinth:architectury-api:${coexist_architectury_forge_version}")

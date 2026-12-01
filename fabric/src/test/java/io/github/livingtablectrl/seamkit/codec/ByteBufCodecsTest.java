@@ -22,6 +22,7 @@ import java.util.Optional;
 import java.util.TreeMap;
 import java.util.function.Consumer;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.nbt.ByteTag;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.EndTag;
@@ -29,6 +30,7 @@ import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
+import net.minecraft.network.FriendlyByteBuf;
 import org.junit.jupiter.api.Test;
 
 class ByteBufCodecsTest {
@@ -180,6 +182,36 @@ class ByteBufCodecsTest {
         buf.release();
     }
 
+    /** Writes var-int, var-long, string, byte array and compound through the buffer and reads them back. */
+    private static byte[] encodeSample(ByteBuf buf) {
+        CompoundTag compound = new CompoundTag();
+        compound.putString("k", "v");
+        ByteBufCodecs.VAR_INT.encode(buf, 300);
+        ByteBufCodecs.VAR_LONG.encode(buf, 1L << 40);
+        ByteBufCodecs.STRING_UTF8.encode(buf, "héllo");
+        ByteBufCodecs.BYTE_ARRAY.encode(buf, new byte[] {1, 2, 3});
+        ByteBufCodecs.COMPOUND_TAG.encode(buf, compound);
+        byte[] bytes = new byte[buf.readableBytes()];
+        buf.getBytes(buf.readerIndex(), bytes);
+        assertEquals(300, ByteBufCodecs.VAR_INT.decode(buf));
+        assertEquals(1L << 40, ByteBufCodecs.VAR_LONG.decode(buf));
+        assertEquals("héllo", ByteBufCodecs.STRING_UTF8.decode(buf));
+        assertArrayEquals(new byte[] {1, 2, 3}, ByteBufCodecs.BYTE_ARRAY.decode(buf));
+        assertEquals(compound, ByteBufCodecs.COMPOUND_TAG.decode(buf));
+        assertEquals(0, buf.readableBytes());
+        return bytes;
+    }
+
+    @Test
+    void plainAndFriendlyBuffersEncodeIdentically() {
+        byte[] plain = encodeSample(Unpooled.buffer());
+        byte[] friendly = encodeSample(new FriendlyByteBuf(Unpooled.buffer()));
+        byte[] registry = encodeSample(new RegistryFriendlyByteBuf(
+                Unpooled.buffer(), RegistryAccess.EMPTY));
+        assertArrayEquals(plain, friendly);
+        assertArrayEquals(plain, registry);
+    }
+
     @Test
     void tagRoundTripsEveryKind() {
         ListTag list = new ListTag();
@@ -187,7 +219,8 @@ class ByteBufCodecsTest {
         list.add(IntTag.valueOf(2));
         CompoundTag compound = new CompoundTag();
         compound.putString("k", "v");
-        for (Tag tag : new Tag[] {ByteTag.valueOf((byte) 3), StringTag.valueOf("text"), IntTag.valueOf(Integer.MIN_VALUE),
+        for (Tag tag : new Tag[] {ByteTag.valueOf((byte) 3), StringTag.valueOf("text"),
+                IntTag.valueOf(Integer.MIN_VALUE),
                 list, new ListTag(), compound, new CompoundTag()}) {
             assertRoundTrip(ByteBufCodecs.TAG, tag);
         }

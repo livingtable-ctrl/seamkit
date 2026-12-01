@@ -1,3 +1,28 @@
 plugins {
     id 'groovy-gradle-plugin'
 }
+
+repositories {
+    mavenCentral()
+}
+
+// The pinned versions live in the root gradle.properties, which buildSrc does not see on its own.
+def rootProperties = new Properties()
+file('../gradle.properties').withInputStream { rootProperties.load(it) }
+def pinned = { String key ->
+    def value = rootProperties.getProperty(key)
+    if (!value) {
+        throw new GradleException("gradle.properties has no ${key}")
+    }
+    return value
+}
+
+// The build helpers (seamkit.build) have their own unit tests: ./gradlew -p buildSrc test
+dependencies {
+    testImplementation "org.junit.jupiter:junit-jupiter:${pinned('junit_version')}"
+    testRuntimeOnly "org.junit.platform:junit-platform-launcher:${pinned('junit_platform_version')}"
+}
+
+tasks.named('test', Test) {
+    useJUnitPlatform()
+}

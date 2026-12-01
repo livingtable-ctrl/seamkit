@@ -23,4 +23,9 @@ public final class FabricSeamPlatform implements SeamPlatform {
     public Optional<RegistryAccess> currentRegistryAccess() {
         return RunningServer.registryAccess(isPhysicalClient());
     }
+
+    @Override
+    public boolean isModLoaded(String modId) {
+        return FabricLoader.getInstance().isModLoaded(modId);
+    }
 }

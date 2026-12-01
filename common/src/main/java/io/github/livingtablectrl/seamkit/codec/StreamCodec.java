@@ -65,6 +65,9 @@ public interface StreamCodec<B, V> extends StreamDecoder<B, V>, StreamEncoder<B,
     /**
      * A codec that writes nothing and always decodes to the given instance.
      *
+     * <p>Caution: it encodes zero bytes, so decoding never runs out of input. Never use it as the element codec of
+     * an unlimited collection; pass a maximum size, or a hostile count near 2^31 loops for a very long time.
+     *
      * @param instance the value returned by every decode
      * @param <B> the buffer type
      * @param <V> the value type

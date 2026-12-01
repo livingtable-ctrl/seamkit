@@ -17,6 +17,8 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      # The build helpers' own tests (GameTestSourceTest); `build` does not run buildSrc tests.
+      - run: ./gradlew -p buildSrc test --console=plain
       - run: ./gradlew build --console=plain
 
   gametest-forge:
@@ -86,6 +88,5 @@ jobs:
           modloader: neoforge
           mc-runtime-test: lexforge
           java: 17
-          # The kit jar registers no GameTests, so no min-tests property here. Task 12 adds the testmod jar and that guard.
-          # Unverified until the first push.
-          headlessmc-command: --jvm "-Djava.awt.headless=true"
+          # The kit jar registers no GameTests, so no min-tests property here.
+          # Task 12 adds the testmod jar and that guard.

@@ -18,6 +18,6 @@ public final class SeamKitFabric implements ModInitializer {
                     + "install only the Forge build of Seam Kit (seamkit-forge).");
         }
         ServerLifecycleEvents.SERVER_STARTING.register(RunningServer::set);
-        ServerLifecycleEvents.SERVER_STOPPED.register(server -> RunningServer.clear());
+        ServerLifecycleEvents.SERVER_STOPPED.register(server -> RunningServer.clearIf(server));
     }
 }

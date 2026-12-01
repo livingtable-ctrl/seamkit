@@ -16,21 +16,21 @@ import java.util.Optional;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
 import java.util.function.ToIntFunction;
+import net.minecraft.core.Holder;
+import net.minecraft.core.Registry;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
 import net.minecraft.nbt.TagTypes;
-import net.minecraft.core.Holder;
-import net.minecraft.core.Registry;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceKey;
 
 /**
  * Ready-made {@link StreamCodec}s for plain {@link ByteBuf}s. Mirrors the subset of the 1.21
- * {@code net.minecraft.network.codec.ByteBufCodecs} that does not need registries; registry-aware codecs are added
- * separately.
+ * {@code net.minecraft.network.codec.ByteBufCodecs}, including the registry-aware codecs ({@link #registry},
+ * {@link #holderRegistry}, {@link #fromCodecWithRegistries}).
  *
  * <p>Wire formats follow vanilla 1.20.1: var-ints and var-longs use the standard 7-bit encoding, strings are a
  * var-int byte length plus UTF-8, byte arrays are a var-int length plus the bytes, and NBT is written the way
@@ -40,17 +40,19 @@ import net.minecraft.resources.ResourceKey;
  * count over its limit, an unknown id) throws {@link DecoderException}, for every codec here except the fixed-width
  * primitives {@link #BOOL}, {@link #BYTE}, {@link #SHORT}, {@link #INT}, {@link #FLOAT} and {@link #DOUBLE}, which
  * throw the buffer's {@link IndexOutOfBoundsException} when truncated. Exceptions thrown by caller-supplied codecs and
- * functions are not converted.
+ * functions are not converted. The registry codecs also throw {@link IllegalStateException}, unwrapped, when the
+ * buffer's registry access has no such registry: that is a local setup error, not malformed input.
  */
 public final class ByteBufCodecs {
     /** Vanilla's default NBT read quota in bytes. */
     private static final long NBT_QUOTA = 2097152L;
-    /** Largest initial capacity requested from a collection factory, so a hostile count cannot force a huge allocation. */
+    /** Largest initial capacity requested from a collection factory, so a hostile count cannot force a big one. */
     private static final int MAX_INITIAL_CAPACITY = 65536;
     private static final int MAX_STRING = 32767;
 
     /** A boolean as one byte. */
-    public static final StreamCodec<ByteBuf, Boolean> BOOL = StreamCodec.of(ByteBuf::writeBoolean, ByteBuf::readBoolean);
+    public static final StreamCodec<ByteBuf, Boolean> BOOL =
+            StreamCodec.of(ByteBuf::writeBoolean, ByteBuf::readBoolean);
 
     /** A byte. */
     public static final StreamCodec<ByteBuf, Byte> BYTE = StreamCodec.of(
@@ -66,12 +68,12 @@ public final class ByteBufCodecs {
 
     /** An int as a var-int (1 to 5 bytes; negative numbers take 5). */
     public static final StreamCodec<ByteBuf, Integer> VAR_INT = StreamCodec.of(
-            (buf, value) -> new FriendlyByteBuf(buf).writeVarInt(value),
+            (buf, value) -> friendly(buf).writeVarInt(value),
             ByteBufCodecs::readVarInt);
 
     /** A long as a var-long (1 to 10 bytes). */
     public static final StreamCodec<ByteBuf, Long> VAR_LONG = StreamCodec.of(
-            (buf, value) -> new FriendlyByteBuf(buf).writeVarLong(value),
+            (buf, value) -> friendly(buf).writeVarLong(value),
             ByteBufCodecs::readVarLong);
 
     /** A float as four bytes. */
@@ -84,8 +86,8 @@ public final class ByteBufCodecs {
 
     /** A byte array with a var-int length prefix. */
     public static final StreamCodec<ByteBuf, byte[]> BYTE_ARRAY = StreamCodec.of(
-            (buf, value) -> new FriendlyByteBuf(buf).writeByteArray(value),
-            buf -> decoding("byte array", () -> new FriendlyByteBuf(buf).readByteArray()));
+            (buf, value) -> friendly(buf).writeByteArray(value),
+            buf -> decoding("byte array", () -> friendly(buf).readByteArray()));
 
     /** A UTF-8 string of at most 32767 characters. */
     public static final StreamCodec<ByteBuf, String> STRING_UTF8 = stringUtf8(MAX_STRING);
@@ -105,7 +107,7 @@ public final class ByteBufCodecs {
 
     /** An optional compound tag; {@link Optional#empty()} is the single end-tag byte on the wire. */
     public static final StreamCodec<ByteBuf, Optional<CompoundTag>> OPTIONAL_COMPOUND_TAG = StreamCodec.of(
-            (buf, value) -> new FriendlyByteBuf(buf).writeNbt(value.orElse(null)),
+            (buf, value) -> friendly(buf).writeNbt(value.orElse(null)),
             buf -> Optional.ofNullable(readNbtOrNull(buf)));
 
     private ByteBufCodecs() {}
@@ -119,8 +121,8 @@ public final class ByteBufCodecs {
      */
     public static StreamCodec<ByteBuf, String> stringUtf8(int maxLength) {
         return StreamCodec.of(
-                (buf, value) -> new FriendlyByteBuf(buf).writeUtf(value, maxLength),
-                buf -> decoding("string", () -> new FriendlyByteBuf(buf).readUtf(maxLength)));
+                (buf, value) -> friendly(buf).writeUtf(value, maxLength),
+                buf -> decoding("string", () -> friendly(buf).readUtf(maxLength)));
     }
 
     /**
@@ -191,6 +193,8 @@ public final class ByteBufCodecs {
      * @param registryKey the registry to use
      * @param <T> the value type
      * @return the codec
+     * @throws IllegalStateException when encoding or decoding, if the buffer's registry access has no such registry;
+     *     a local setup error rather than malformed input, so it is not wrapped in a decoder exception
      */
     public static <T> StreamCodec<RegistryFriendlyByteBuf, T> registry(ResourceKey<? extends Registry<T>> registryKey) {
         return StreamCodec.of(
@@ -208,6 +212,8 @@ public final class ByteBufCodecs {
      * @param registryKey the registry to use
      * @param <T> the value type
      * @return the codec
+     * @throws IllegalStateException when encoding or decoding, if the buffer's registry access has no such registry;
+     *     a local setup error rather than malformed input, so it is not wrapped in a decoder exception
      */
     public static <T> StreamCodec<RegistryFriendlyByteBuf, Holder<T>> holderRegistry(
             ResourceKey<? extends Registry<T>> registryKey) {
@@ -222,6 +228,11 @@ public final class ByteBufCodecs {
                     Registry<T> registry = buf.registryAccess().registryOrThrow(registryKey);
                     return holderById(registry, readVarInt(buf));
                 });
+    }
+
+    /** Views the buffer as a friendly one, reusing it when it already is, so the usual case allocates nothing. */
+    private static FriendlyByteBuf friendly(ByteBuf buf) {
+        return buf instanceof FriendlyByteBuf friendly ? friendly : new FriendlyByteBuf(buf);
     }
 
     private static <T> int idOf(Registry<T> registry, T value) {
@@ -267,6 +278,9 @@ public final class ByteBufCodecs {
 
     /**
      * A codec for a collection with no size limit beyond the int range: a var-int count, then each element.
+     *
+     * <p>Caution: with no size limit, a hostile count is only stopped by running out of bytes, so never use a
+     * zero-byte element codec such as {@link StreamCodec#unit(Object)} here; pass a maximum size instead.
      *
      * <p>Elements are written in the collection's iteration order, so callers must pass ordered collections
      * ({@code List}, {@code LinkedHashMap} views, {@code TreeSet}) whenever the encoded bytes must be stable.
@@ -326,6 +340,9 @@ public final class ByteBufCodecs {
      * An operation that turns an element codec into a list codec with no size limit beyond the int range.
      * Elements are written in list order.
      *
+     * <p>Caution: with no size limit, a hostile count is only stopped by running out of bytes, so never use a
+     * zero-byte element codec such as {@link StreamCodec#unit(Object)} here; pass a maximum size instead.
+     *
      * @param <B> the buffer type
      * @param <V> the element type
      * @return the operation, for use with {@link StreamCodec#apply}
@@ -350,6 +367,9 @@ public final class ByteBufCodecs {
     /**
      * A codec for a map with no size limit beyond the int range: a var-int entry count, then each key and value.
      *
+     * <p>Caution: with no size limit, a hostile count is only stopped by running out of bytes, so never use a
+     * zero-byte codec such as {@link StreamCodec#unit(Object)} for keys and values here; pass a maximum size instead.
+     *
      * <p>Entries are written in the map's iteration order, so callers must pass ordered maps
      * ({@code LinkedHashMap}, {@code TreeMap}) whenever the encoded bytes must be stable.
      *
@@ -363,7 +383,9 @@ public final class ByteBufCodecs {
      * @return the codec
      */
     public static <B extends ByteBuf, K, V, M extends Map<K, V>> StreamCodec<B, M> map(
-            IntFunction<? extends M> factory, StreamCodec<? super B, K> keyCodec, StreamCodec<? super B, V> valueCodec) {
+            IntFunction<? extends M> factory,
+            StreamCodec<? super B, K> keyCodec,
+            StreamCodec<? super B, V> valueCodec) {
         return map(factory, keyCodec, valueCodec, Integer.MAX_VALUE);
     }
 
@@ -426,7 +448,7 @@ public final class ByteBufCodecs {
      */
     public static <T> StreamCodec<ByteBuf, T> idMapper(IntFunction<T> fromId, ToIntFunction<T> toId) {
         return StreamCodec.of(
-                (buf, value) -> new FriendlyByteBuf(buf).writeVarInt(toId.applyAsInt(value)),
+                (buf, value) -> friendly(buf).writeVarInt(toId.applyAsInt(value)),
                 buf -> {
                     int id = readVarInt(buf);
                     T value;
@@ -454,11 +476,11 @@ public final class ByteBufCodecs {
     }
 
     static int readVarInt(ByteBuf buf) {
-        return decoding("var-int", () -> new FriendlyByteBuf(buf).readVarInt());
+        return decoding("var-int", () -> friendly(buf).readVarInt());
     }
 
     private static long readVarLong(ByteBuf buf) {
-        return decoding("var-long", () -> new FriendlyByteBuf(buf).readVarLong());
+        return decoding("var-long", () -> friendly(buf).readVarLong());
     }
 
     private static boolean readFlag(ByteBuf buf) {
@@ -477,7 +499,7 @@ public final class ByteBufCodecs {
         if (size > maxSize) {
             throw new EncoderException("Size " + size + " is larger than the allowed maximum " + maxSize);
         }
-        new FriendlyByteBuf(buf).writeVarInt(size);
+        friendly(buf).writeVarInt(size);
     }
 
     private static void writeTag(ByteBuf buf, Tag tag) {
@@ -513,7 +535,7 @@ public final class ByteBufCodecs {
         if (tag == null) {
             throw new EncoderException("Cannot encode a null compound tag");
         }
-        new FriendlyByteBuf(buf).writeNbt(tag);
+        friendly(buf).writeNbt(tag);
     }
 
     private static CompoundTag readCompound(ByteBuf buf) {
@@ -525,7 +547,7 @@ public final class ByteBufCodecs {
     }
 
     private static CompoundTag readNbtOrNull(ByteBuf buf) {
-        return decoding("compound tag", () -> new FriendlyByteBuf(buf).readNbt());
+        return decoding("compound tag", () -> friendly(buf).readNbt());
     }
 
     private static String errorText(DataResult<?> result) {

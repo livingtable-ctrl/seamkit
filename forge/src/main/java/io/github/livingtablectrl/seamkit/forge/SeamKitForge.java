@@ -16,6 +16,6 @@ public final class SeamKitForge {
     /** Creates the mod and attaches the server tracking. */
     public SeamKitForge() {
         MinecraftForge.EVENT_BUS.addListener((ServerStartingEvent e) -> RunningServer.set(e.getServer()));
-        MinecraftForge.EVENT_BUS.addListener((ServerStoppedEvent e) -> RunningServer.clear());
+        MinecraftForge.EVENT_BUS.addListener((ServerStoppedEvent e) -> RunningServer.clearIf(e.getServer()));
     }
 }

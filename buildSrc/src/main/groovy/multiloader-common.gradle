@@ -36,7 +36,8 @@ repositories {
 }
 
 // Declare capabilities on the outgoing configurations so the loader modules can depend on common.
-// https://docs.gradle.org/current/userguide/component_capabilities.html#sec:declaring-additional-capabilities-for-a-local-component
+// https://docs.gradle.org/current/userguide/component_capabilities.html
+// (section: declaring additional capabilities for a local component)
 ['apiElements', 'runtimeElements', 'sourcesElements', 'javadocElements'].each { variant ->
     configurations."$variant".outgoing {
         capability("$group:${project.name}:$version")

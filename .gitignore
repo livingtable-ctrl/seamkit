@@ -3,6 +3,8 @@
 
 # gradle
 build/
+# ...except a source package named "build" (such as buildSrc's seamkit.build): that is code, not Gradle output.
+!**/src/**/build/
 .gradle/
 run/
 
@@ -27,3 +29,6 @@ out/
 # OS
 .DS_Store
 Thumbs.db
+
+# Written by the fabric unit tests (fabric-loader-junit).
+fabric/logs/
