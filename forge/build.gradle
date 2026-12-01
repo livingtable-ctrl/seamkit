@@ -3,6 +3,37 @@ plugins {
     id 'net.neoforged.moddev.legacyforge'
 }
 
+// Coexistence runs: the test mod plus other mods that backport or bridge APIs. Runtime only, these runs only.
+sourceSets {
+    coexistence {
+        runtimeClasspath += sourceSets.testmod.runtimeClasspath + sourceSets.testmod.output
+    }
+}
+
+repositories {
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'Modrinth'
+                url = 'https://api.modrinth.com/maven'
+            }
+        }
+        filter { includeGroup('maven.modrinth') }
+    }
+}
+
+// Shared by every GameTest run: same type, same namespaces, own game directory.
+def configureGameTestRun(run, SourceSet runSourceSet, String dir, boolean coexistence) {
+    run.type = 'gameTestServer'
+    run.sourceSet = runSourceSet
+    run.gameDirectory = file(dir)
+    // Forge files tests under the "minecraft" namespace unless the annotation (Forge-only) says otherwise.
+    run.systemProperty 'forge.enabledGameTestNamespaces', 'seamkit_testmod,minecraft'
+    if (coexistence) {
+        run.systemProperty 'seamkit.test.coexistence', 'true'
+    }
+}
+
 legacyForge {
     version = "${minecraft_version}-${forge_version}"
 
@@ -11,6 +42,7 @@ legacyForge {
         mappingsVersion = parchment_version
     }
     addModdingDependenciesTo(sourceSets.testmod)
+    addModdingDependenciesTo(sourceSets.coexistence)
 
     runs {
         client {
@@ -21,11 +53,11 @@ legacyForge {
         }
         // ./gradlew :forge:runGameTestServer
         gameTestServer {
-            type = 'gameTestServer'
-            sourceSet = sourceSets.testmod
-            gameDirectory = file('build/gametest')
-            // Forge files tests under the "minecraft" namespace unless the annotation (Forge-only) says otherwise.
-            systemProperty 'forge.enabledGameTestNamespaces', 'seamkit_testmod,minecraft'
+            configureGameTestRun(delegate, sourceSets.testmod, 'build/gametest', false)
+        }
+        // ./gradlew :forge:runCoexistenceGameTestServer (the same tests, with the coexistence mods loaded)
+        coexistenceGameTestServer {
+            configureGameTestRun(delegate, sourceSets.coexistence, 'build/coexistence-gametest', true)
         }
     }
 
@@ -79,19 +111,33 @@ tasks.register("checkSingleGameTestClass") {
     }
 }
 tasks.named('check') { dependsOn 'checkSingleGameTestClass' }
-tasks.matching { it.name == 'runGameTestServer' }.configureEach { dependsOn 'checkSingleGameTestClass' }
+def gameTestRunDirs = [runGameTestServer: 'build/gametest', runCoexistenceGameTestServer: 'build/coexistence-gametest']
+apply from: rootProject.file('gradle/gametest-verify.gradle')
+tasks.matching { gameTestRunDirs.containsKey(it.name) }.configureEach {
+    dependsOn 'checkSingleGameTestClass'
+    verifyForgeGameTestRun(it, file(gameTestRunDirs[it.name]))
+}
 
 // Dedicated-server runs refuse to start without an accepted EULA.
-tasks.matching { it.name == 'runGameTestServer' || it.name == 'runServer' }.configureEach {
+tasks.matching { gameTestRunDirs.containsKey(it.name) || it.name == 'runServer' }.configureEach {
     doFirst {
-        def dir = it.name == 'runGameTestServer' ? file('build/gametest') : file('run')
+        def dir = file(gameTestRunDirs.getOrDefault(it.name, 'run'))
         dir.mkdirs()
         new File(dir, 'eula.txt').text = 'eula=true\n'
     }
 }
 
+// Remaps these Forge-obfuscated jars to the dev mappings, like modRuntimeOnly does for the main source set.
+def modCoexistence = obfuscation.createRemappingConfiguration(configurations.coexistenceRuntimeOnly)
+
 dependencies {
     compileOnly project(":common")
+
+    // Coexistence runs only; none of these is a dependency of the published jar.
+    add(modCoexistence.name, "maven.modrinth:neobackports:${coexist_neobackports_version}")
+    add(modCoexistence.name, "maven.modrinth:architectury-api:${coexist_architectury_forge_version}")
+    add(modCoexistence.name, "maven.modrinth:connector:${coexist_connector_version}")
+    add(modCoexistence.name, "maven.modrinth:forgified-fabric-api:${coexist_forgified_fabric_api_version}")
 }
 
 jar {

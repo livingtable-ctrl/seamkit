@@ -10,6 +10,28 @@ sourceSets {
     }
 }
 
+// Coexistence run: the test mod plus other mods that backport or bridge APIs. Runtime only, that run only.
+sourceSets {
+    coexistence {
+        runtimeClasspath += sourceSets.testmod.runtimeClasspath + sourceSets.testmod.output
+    }
+}
+
+// Gives the source set its own modCoexistenceRuntimeOnly (remapped mod dependencies).
+loom.createRemapConfigurations(sourceSets.coexistence)
+
+repositories {
+    exclusiveContent {
+        forRepository {
+            maven {
+                name = 'Modrinth'
+                url = 'https://api.modrinth.com/maven'
+            }
+        }
+        filter { includeGroup('maven.modrinth') }
+    }
+}
+
 dependencies {
     minecraft "com.mojang:minecraft:${minecraft_version}"
     mappings loom.layered {
@@ -19,9 +41,22 @@ dependencies {
     modImplementation "net.fabricmc:fabric-loader:${fabric_loader_version}"
     modImplementation "net.fabricmc.fabric-api:fabric-api:${fabric_version}"
 
+    // Coexistence run only; not a dependency of the published jar.
+    modCoexistenceRuntimeOnly "maven.modrinth:architectury-api:${coexist_architectury_fabric_version}"
+
     testImplementation "net.fabricmc:fabric-loader-junit:${fabric_loader_version}"
     testImplementation "org.junit.jupiter:junit-jupiter:5.11.4"
     testRuntimeOnly "org.junit.platform:junit-platform-launcher:1.11.4"
+}
+
+// Shared by every GameTest run: same server, own report file and run directory under build/.
+def configureGameTestRun(run, SourceSet runSourceSet, String name) {
+    run.inherit loom.runs.server
+    run.name "Game Test (${name})"
+    run.source runSourceSet
+    run.vmArg "-Dfabric-api.gametest"
+    run.vmArg "-Dfabric-api.gametest.report-file=${project.layout.buildDirectory.get().asFile}/${name}-report.xml"
+    run.runDir "build/${name}"
 }
 
 loom {
@@ -40,12 +75,11 @@ loom {
         }
         // ./gradlew :fabric:runGametest
         gametest {
-            inherit server
-            name "Game Test"
-            source sourceSets.testmod
-            vmArg "-Dfabric-api.gametest"
-            vmArg "-Dfabric-api.gametest.report-file=${project.layout.buildDirectory.get().asFile}/gametest-report.xml"
-            runDir "build/gametest"
+            configureGameTestRun(delegate, sourceSets.testmod, 'gametest')
+        }
+        // ./gradlew :fabric:runCoexistenceGametest (the same tests, with the coexistence mods loaded)
+        coexistenceGametest {
+            configureGameTestRun(delegate, sourceSets.coexistence, 'coexistence-gametest')
         }
     }
     mods {
@@ -59,9 +93,14 @@ loom {
 }
 
 // Dedicated-server runs refuse to start without an accepted EULA.
-tasks.matching { it.name == 'runGametest' || it.name == 'runServer' }.configureEach {
+def gameTestRunDirs = [runGametest: 'build/gametest', runCoexistenceGametest: 'build/coexistence-gametest']
+apply from: rootProject.file('gradle/gametest-verify.gradle')
+tasks.matching { gameTestRunDirs.containsKey(it.name) }.configureEach {
+    verifyFabricGameTestRun(it, layout.buildDirectory.file(it.name == 'runGametest' ? 'gametest-report.xml' : 'coexistence-gametest-report.xml').get().asFile)
+}
+tasks.matching { gameTestRunDirs.containsKey(it.name) || it.name == 'runServer' }.configureEach {
     doFirst {
-        def dir = it.name == 'runGametest' ? file('build/gametest') : file('run')
+        def dir = file(gameTestRunDirs.getOrDefault(it.name, 'run'))
         dir.mkdirs()
         new File(dir, 'eula.txt').text = 'eula=true\n'
     }

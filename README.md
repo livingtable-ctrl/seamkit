@@ -17,10 +17,17 @@ Needs JDK 17.
 ./gradlew build
 ./gradlew :forge:runGameTestServer
 ./gradlew :fabric:runGametest
+./gradlew :forge:runCoexistenceGameTestServer :fabric:runCoexistenceGametest
 ```
 
 The two GameTest runs start a dedicated server with the `seamkit_testmod` test mod and fail the build if a
 required test fails.
+
+## Release checklist
+
+- Manual: with Sinytra Connector and the Fabric build of Seam Kit installed next to Forge, the game must stop at
+  startup with "seamkit-fabric is running under Sinytra Connector next to Forge; install only the Forge build of
+  Seam Kit (seamkit-forge)." There is no automated test for this.
 
 ## Build skeleton
 
