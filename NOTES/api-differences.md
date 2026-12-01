@@ -9,3 +9,6 @@ Each Seam Kit API that differs from the real 1.21 / NeoForge 21.1 API, with the 
 | `Components.remove` on a defaulted component makes `has()` false | `get()` returns the default again | 1.20.1 NBT has no "removed" marker without breaking stacking |
 | `networkSynchronized(...)` | Accepted, but has no effect | All item NBT already reaches the client on 1.20.1 |
 | Configuration-phase payloads | Send the data on player join instead | 1.20.1 has no configuration phase |
+| `ItemStack.STREAM_CODEC` | `SeamCodecs.ITEM_STACK` | Seam Kit cannot add static fields to vanilla classes (no mixins). The wire carries `stack.getTag()`, not 1.21 data components |
+| `ItemStack.OPTIONAL_STREAM_CODEC` | `SeamCodecs.OPTIONAL_ITEM_STACK` | Same reason as `ItemStack.STREAM_CODEC` |
+| `ComponentSerialization.STREAM_CODEC` | `SeamCodecs.COMPONENT` | `ComponentSerialization` does not exist on 1.20.1, and vanilla classes cannot be extended; it uses `FriendlyByteBuf#writeComponent` |

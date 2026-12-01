@@ -21,7 +21,11 @@ import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.Tag;
 import net.minecraft.nbt.TagTypes;
+import net.minecraft.core.Holder;
+import net.minecraft.core.Registry;
 import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.resources.RegistryOps;
+import net.minecraft.resources.ResourceKey;
 
 /**
  * Ready-made {@link StreamCodec}s for plain {@link ByteBuf}s. Mirrors the subset of the 1.21
@@ -146,6 +150,92 @@ public final class ByteBufCodecs {
                     }
                     return value.get();
                 });
+    }
+
+    /**
+     * Like {@link #fromCodec(Codec)}, but encodes through {@link RegistryOps} built from the buffer's
+     * {@link RegistryFriendlyByteBuf#registryAccess()}, so codecs that look up registry entries work.
+     *
+     * @param codec the codec used to turn the value into and out of NBT
+     * @param <T> the value type
+     * @return the codec
+     */
+    public static <T> StreamCodec<RegistryFriendlyByteBuf, T> fromCodecWithRegistries(Codec<T> codec) {
+        return StreamCodec.of(
+                (buf, value) -> {
+                    RegistryOps<Tag> ops = RegistryOps.create(NbtOps.INSTANCE, buf.registryAccess());
+                    DataResult<Tag> result = codec.encodeStart(ops, value);
+                    Optional<Tag> tag = result.result();
+                    if (tag.isEmpty()) {
+                        throw new EncoderException("Failed to encode: " + errorText(result));
+                    }
+                    TAG.encode(buf, tag.get());
+                },
+                buf -> {
+                    Tag tag = TAG.decode(buf);
+                    RegistryOps<Tag> ops = RegistryOps.create(NbtOps.INSTANCE, buf.registryAccess());
+                    DataResult<T> result = codec.parse(ops, tag);
+                    Optional<T> value = result.result();
+                    if (value.isEmpty()) {
+                        throw new DecoderException("Failed to decode: " + errorText(result));
+                    }
+                    return value.get();
+                });
+    }
+
+    /**
+     * A codec that stores a registry entry as its var-int registry id, looked up in the registry the buffer's
+     * {@link RegistryFriendlyByteBuf#registryAccess()} provides. Encoding a value that is not in the registry throws
+     * {@link EncoderException}; decoding an unknown id throws {@link DecoderException}.
+     *
+     * @param registryKey the registry to use
+     * @param <T> the value type
+     * @return the codec
+     */
+    public static <T> StreamCodec<RegistryFriendlyByteBuf, T> registry(ResourceKey<? extends Registry<T>> registryKey) {
+        return StreamCodec.of(
+                (buf, value) -> buf.writeVarInt(idOf(buf.registryAccess().registryOrThrow(registryKey), value)),
+                buf -> {
+                    Registry<T> registry = buf.registryAccess().registryOrThrow(registryKey);
+                    return holderById(registry, readVarInt(buf)).value();
+                });
+    }
+
+    /**
+     * Like {@link #registry(ResourceKey)}, but for {@link Holder}s. Encoding needs a bound registry reference
+     * holder (not {@link Holder#direct}) whose value is in the registry, else {@link EncoderException}.
+     *
+     * @param registryKey the registry to use
+     * @param <T> the value type
+     * @return the codec
+     */
+    public static <T> StreamCodec<RegistryFriendlyByteBuf, Holder<T>> holderRegistry(
+            ResourceKey<? extends Registry<T>> registryKey) {
+        return StreamCodec.of(
+                (buf, holder) -> {
+                    if (!(holder instanceof Holder.Reference<T> reference) || !reference.isBound()) {
+                        throw new EncoderException("Not a bound registry holder: " + holder);
+                    }
+                    buf.writeVarInt(idOf(buf.registryAccess().registryOrThrow(registryKey), reference.value()));
+                },
+                buf -> {
+                    Registry<T> registry = buf.registryAccess().registryOrThrow(registryKey);
+                    return holderById(registry, readVarInt(buf));
+                });
+    }
+
+    private static <T> int idOf(Registry<T> registry, T value) {
+        int id = registry.getId(value);
+        // Defaulted registries answer the default's id for an unknown value, so check the id maps back to it.
+        if (id < 0 || registry.byId(id) != value) {
+            throw new EncoderException("Value is not in registry " + registry.key().location() + ": " + value);
+        }
+        return id;
+    }
+
+    private static <T> Holder.Reference<T> holderById(Registry<T> registry, int id) {
+        return registry.getHolder(id).orElseThrow(
+                () -> new DecoderException("Unknown id " + id + " for registry " + registry.key().location()));
     }
 
     /**
@@ -353,7 +443,7 @@ public final class ByteBufCodecs {
     }
 
     /** Runs a vanilla read, turning any failure caused by the input bytes into a {@link DecoderException}. */
-    private static <T> T decoding(String what, Supplier<T> read) {
+    static <T> T decoding(String what, Supplier<T> read) {
         try {
             return read.get();
         } catch (DecoderException e) {
@@ -363,7 +453,7 @@ public final class ByteBufCodecs {
         }
     }
 
-    private static int readVarInt(ByteBuf buf) {
+    static int readVarInt(ByteBuf buf) {
         return decoding("var-int", () -> new FriendlyByteBuf(buf).readVarInt());
     }
 

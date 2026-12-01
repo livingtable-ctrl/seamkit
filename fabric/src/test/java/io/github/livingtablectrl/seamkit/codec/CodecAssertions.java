@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import java.util.function.BiConsumer;
+import net.minecraft.core.RegistryAccess;
 
 /** Shared round-trip assertion for codec tests. */
 final class CodecAssertions {
@@ -21,6 +22,32 @@ final class CodecAssertions {
     static <V> void assertRoundTrip(
             StreamCodec<? super ByteBuf, V> codec, V value, BiConsumer<V, V> assertSame) {
         ByteBuf buf = Unpooled.buffer();
+        try {
+            codec.encode(buf, value);
+            V decoded = codec.decode(buf);
+            assertSame.accept(value, decoded);
+            assertEquals(0, buf.readableBytes(), "bytes left unread after decode");
+        } finally {
+            buf.release();
+        }
+    }
+
+    /**
+     * Same as {@link #assertRoundTrip(StreamCodec, Object)} for codecs that need registries: the buffer is a
+     * {@link RegistryFriendlyByteBuf} over the given access.
+     */
+    static <V> void assertRoundTrip(
+            StreamCodec<? super RegistryFriendlyByteBuf, V> codec, V value, RegistryAccess access) {
+        assertRoundTrip(codec, value, access, (expected, actual) -> assertEquals(expected, actual));
+    }
+
+    /** Same as the registry round-trip above with a custom equality assertion (for types without equals). */
+    static <V> void assertRoundTrip(
+            StreamCodec<? super RegistryFriendlyByteBuf, V> codec,
+            V value,
+            RegistryAccess access,
+            BiConsumer<V, V> assertSame) {
+        RegistryFriendlyByteBuf buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), access);
         try {
             codec.encode(buf, value);
             V decoded = codec.decode(buf);
