@@ -17,11 +17,18 @@ import net.minecraft.world.level.ItemLike;
  * {@code tag["seamkit:components"]["<component id>"]}; defaults are never written, unknown ids and other tags are
  * never touched, and an emptied compound (and then an emptied tag) is removed so stacks keep stacking.
  *
- * <p>Empty stacks hold nothing: reads give the fallback, writes do nothing.
+ * <p>The vanilla types in {@link DataComponents} are routed to vanilla's own NBT instead, with vanilla's write
+ * rules: no default elision, and their read-only and custom-data rules (see that class).
+ *
+ * <p>Empty stacks hold nothing: reads give the fallback, writes do nothing. A write that can never succeed (to a
+ * read-only type, or removing custom data) throws even on an empty stack.
  */
 public final class Components {
     /** The one NBT key that holds every component. */
     private static final String ROOT = "seamkit:components";
+
+    /** The namespace of {@link DataComponents}; no mod may register a type in it. */
+    private static final String VANILLA_NAMESPACE = "minecraft";
 
     private Components() {}
 
@@ -32,10 +39,14 @@ public final class Components {
      * @param builder configures the builder; must call {@code persistent}
      * @param <T> the value type
      * @return the registered type
-     * @throws IllegalStateException if the id is already registered
+     * @throws IllegalStateException if the id is already registered, or is in the {@code minecraft} namespace
      */
     public static <T> DataComponentType<T> register(
             ResourceLocation id, UnaryOperator<DataComponentType.Builder<T>> builder) {
+        if (VANILLA_NAMESPACE.equals(id.getNamespace())) {
+            throw new IllegalStateException("Cannot register data component " + id
+                    + ": the minecraft namespace is reserved for vanilla components (see DataComponents)");
+        }
         DataComponentType<T> type = builder.apply(DataComponentType.builder()).build();
         ComponentRegistry.register(id, type);
         return type;
@@ -48,10 +59,14 @@ public final class Components {
      * @param type a registered type
      * @param value the default, never null
      * @param <T> the value type
+     * @throws UnsupportedOperationException for a {@link DataComponents} type, whose defaults come from the item
      */
     public static <T> void registerDefault(ItemLike item, DataComponentType<T> type, T value) {
         Objects.requireNonNull(value, "value");
         type.id();
+        if (type.vanillaAccessor() != null) {
+            throw new UnsupportedOperationException(type.id() + " defaults come from the item on 1.20.1");
+        }
         ComponentRegistry.setDefault(item.asItem(), type, value);
     }
 
@@ -69,6 +84,10 @@ public final class Components {
         ResourceLocation id = type.id();
         if (stack.isEmpty()) {
             return null;
+        }
+        VanillaAccessor<? extends T> vanilla = type.vanillaAccessor();
+        if (vanilla != null) {
+            return vanilla.get(stack);
         }
         CompoundTag comps = readRoot(stack);
         if (comps != null) {
@@ -109,20 +128,26 @@ public final class Components {
     }
 
     /**
-     * Writes a component. A null value, or one equal to the item default, removes the key.
+     * Writes a component. A null value, or one equal to the item default, removes the key. For a
+     * {@link DataComponents} type the value is written at vanilla's own location, defaults included.
      *
      * @param stack the stack
      * @param type the type
      * @param value the new value, or null to remove
      * @param <T> the value type
      * @return what {@link #get} returned before the write
-     * @throws IllegalArgumentException if the value cannot be encoded
+     * @throws IllegalArgumentException if the value cannot be encoded, or is custom data holding an owned key
      * @throws IllegalStateException if {@code seamkit:components} exists and is not a compound
+     * @throws UnsupportedOperationException if the type is read-only on 1.20.1, or the value is a null custom data
      */
     @SuppressWarnings("unchecked")
     @Nullable
     public static <T> T set(ItemStack stack, DataComponentType<? super T> type, @Nullable T value) {
         String key = type.id().toString();
+        VanillaAccessor<? super T> vanilla = type.vanillaAccessor();
+        if (vanilla != null) {
+            return setVanilla(stack, type, (VanillaAccessor<T>) vanilla, value);
+        }
         if (stack.isEmpty()) {
             return null;
         }
@@ -143,6 +168,9 @@ public final class Components {
      * @param type the type
      * @param <T> the value type
      * @return what {@link #get} returned before the removal
+     * @throws IllegalStateException if {@code seamkit:components} exists and is not a compound
+     * @throws UnsupportedOperationException if the type is read-only on 1.20.1, or is
+     *     {@link DataComponents#CUSTOM_DATA}, which cannot be removed
      */
     @Nullable
     public static <T> T remove(ItemStack stack, DataComponentType<? extends T> type) {
@@ -152,7 +180,8 @@ public final class Components {
     }
 
     /**
-     * Replaces a value with a function of itself.
+     * Replaces a value with a function of itself. A null result removes the value. For
+     * {@link DataComponents#CUSTOM_DATA} the keys the function removed are also deleted from the stack.
      *
      * @param stack the stack
      * @param type the type
@@ -160,9 +189,17 @@ public final class Components {
      * @param updater computes the new value
      * @param <T> the value type
      * @return what {@link #get} returned before the write
+     * @throws IllegalArgumentException if the new value cannot be encoded, or is custom data holding an owned key
+     * @throws IllegalStateException if {@code seamkit:components} exists and is not a compound
+     * @throws UnsupportedOperationException if the type is read-only on 1.20.1, or the function returns null for
+     *     custom data (which cannot be removed)
      */
     @Nullable
     public static <T> T update(ItemStack stack, DataComponentType<T> type, T fallback, UnaryOperator<T> updater) {
+        VanillaAccessor<T> vanilla = type.vanillaAccessor();
+        if (vanilla != null) {
+            return updateVanilla(stack, type, vanilla, fallback, updater);
+        }
         return set(stack, type, updater.apply(getOrDefault(stack, type, fallback)));
     }
 
@@ -177,24 +214,40 @@ public final class Components {
      * @param <T> the value type
      * @param <U> the extra argument type
      * @return what {@link #get} returned before the write
+     * @throws IllegalArgumentException if the new value cannot be encoded, or is custom data holding an owned key
+     * @throws IllegalStateException if {@code seamkit:components} exists and is not a compound
+     * @throws UnsupportedOperationException if the type is read-only on 1.20.1, or the function returns null for
+     *     custom data (which cannot be removed)
      */
     @Nullable
     public static <T, U> T update(
             ItemStack stack, DataComponentType<T> type, T fallback, U change, BiFunction<T, U, T> updater) {
-        return set(stack, type, updater.apply(getOrDefault(stack, type, fallback), change));
+        return update(stack, type, fallback, value -> updater.apply(value, change));
     }
 
     /**
-     * Copies one component value to another stack. The value is decoded and written again, so default elision
-     * applies to the target.
+     * Copies one component value to another stack, as {@code set(to, type, get(from, type))}: an absent value
+     * removes the target's. For a registered type the value is decoded and written again, so default elision applies
+     * to the target. A {@link DataComponents} type is written with vanilla's rules; for
+     * {@link DataComponents#CUSTOM_DATA} the source's keys are merged into the target and nothing is deleted, and a
+     * source without custom data changes nothing.
      *
      * @param from the source, unchanged
      * @param to the target
      * @param type the type
      * @param <T> the value type
+     * @throws IllegalArgumentException if the value cannot be encoded, or is custom data holding a key the target's
+     *     item owns (for example {@code Items} copied onto a bundle); nothing is written then
+     * @throws IllegalStateException if {@code seamkit:components} exists and is not a compound
+     * @throws UnsupportedOperationException if the type is read-only on 1.20.1
      */
     public static <T> void copy(ItemStack from, ItemStack to, DataComponentType<T> type) {
-        set(to, type, get(from, type));
+        T value = get(from, type);
+        VanillaAccessor<T> vanilla = type.vanillaAccessor();
+        if (value == null && vanilla != null && !type.isReadOnly() && vanilla.removalRefusal() != null) {
+            return;
+        }
+        set(to, type, value);
     }
 
     /**
@@ -218,6 +271,53 @@ public final class Components {
     public static CompoundTag snapshot(ItemStack stack) {
         CompoundTag tag = stack.getTag();
         return tag == null ? new CompoundTag() : tag.copy();
+    }
+
+    /** Throws for a write that can never succeed. Runs before the empty-stack check, so the error is deterministic. */
+    private static <T> void requireWritable(DataComponentType<?> type, VanillaAccessor<T> vanilla, boolean removal) {
+        if (type.isReadOnly()) {
+            throw new UnsupportedOperationException(type.id() + " is read-only on 1.20.1");
+        }
+        String refusal = removal ? vanilla.removalRefusal() : null;
+        if (refusal != null) {
+            throw new UnsupportedOperationException(refusal);
+        }
+    }
+
+    @Nullable
+    private static <T> T setVanilla(
+            ItemStack stack, DataComponentType<?> type, VanillaAccessor<T> vanilla, @Nullable T value) {
+        requireWritable(type, vanilla, value == null);
+        if (stack.isEmpty()) {
+            return null;
+        }
+        T previous = vanilla.get(stack);
+        if (value == null) {
+            vanilla.remove(stack);
+        } else {
+            vanilla.set(stack, value);
+        }
+        return previous;
+    }
+
+    @Nullable
+    private static <T> T updateVanilla(
+            ItemStack stack, DataComponentType<T> type, VanillaAccessor<T> vanilla, T fallback,
+            UnaryOperator<T> updater) {
+        requireWritable(type, vanilla, false);
+        T previous = stack.isEmpty() ? null : vanilla.get(stack);
+        T before = previous != null ? previous : fallback;
+        T after = updater.apply(before);
+        requireWritable(type, vanilla, after == null);
+        if (stack.isEmpty()) {
+            return null;
+        }
+        if (after == null) {
+            vanilla.remove(stack);
+        } else {
+            vanilla.replace(stack, before, after);
+        }
+        return previous;
     }
 
     private static CompoundTag normalised(ItemStack stack) {

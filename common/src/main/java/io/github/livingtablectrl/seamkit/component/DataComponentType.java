@@ -8,6 +8,8 @@ import io.github.livingtablectrl.seamkit.codec.ByteBufCodecs;
 import io.github.livingtablectrl.seamkit.codec.RegistryFriendlyByteBuf;
 import io.github.livingtablectrl.seamkit.codec.StreamCodec;
 import io.github.livingtablectrl.seamkit.platform.Services;
+import io.netty.handler.codec.DecoderException;
+import io.netty.handler.codec.EncoderException;
 import java.util.Optional;
 import javax.annotation.Nullable;
 import net.minecraft.core.RegistryAccess;
@@ -17,21 +19,39 @@ import net.minecraft.resources.RegistryOps;
 import net.minecraft.resources.ResourceLocation;
 
 /**
- * A typed item data component, the 1.20.1 stand-in for 1.21's {@code DataComponentType}. Values live in the
- * item NBT under {@code seamkit:components}; use {@link Components} to read and write them.
+ * A typed item data component, the 1.20.1 stand-in for 1.21's {@code DataComponentType}. Values of registered
+ * types live in the item NBT under {@code seamkit:components}; the vanilla types in {@link DataComponents} are views
+ * onto vanilla's own NBT. Use {@link Components} to read and write them.
  *
  * @param <T> the value type
  */
 public final class DataComponentType<T> {
     private final Codec<T> codec;
     private final StreamCodec<RegistryFriendlyByteBuf, T> streamCodec;
+    @Nullable
+    private final VanillaAccessor<T> vanillaAccessor;
+    private final boolean readOnly;
     private volatile ResourceLocation id;
 
-    private DataComponentType(Codec<T> codec, @Nullable StreamCodec<? super RegistryFriendlyByteBuf, T> streamCodec) {
+    private DataComponentType(Codec<T> codec, @Nullable StreamCodec<? super RegistryFriendlyByteBuf, T> streamCodec,
+            @Nullable VanillaAccessor<T> vanillaAccessor, boolean readOnly) {
         this.codec = codec;
         this.streamCodec = streamCodec != null
                 ? streamCodec.<RegistryFriendlyByteBuf>cast()
-                : ByteBufCodecs.fromCodecWithRegistries(codec);
+                : namingErrors(ByteBufCodecs.fromCodecWithRegistries(codec));
+        this.vanillaAccessor = vanillaAccessor;
+        this.readOnly = readOnly;
+    }
+
+    /**
+     * A vanilla component type ({@link DataComponents}): bound to its id at once, never put in the registry's type
+     * table, and read and written through the accessor at vanilla's own NBT location.
+     */
+    static <T> DataComponentType<T> vanilla(
+            ResourceLocation id, Codec<T> codec, VanillaAccessor<T> accessor, boolean readOnly) {
+        DataComponentType<T> type = new DataComponentType<>(codec, null, accessor, readOnly);
+        type.bind(id);
+        return type;
     }
 
     /**
@@ -78,7 +98,11 @@ public final class DataComponentType<T> {
 
     /**
      * The codec for sending a value over the network: the one given to
-     * {@link Builder#networkSynchronized}, else the persistent codec carried as NBT.
+     * {@link Builder#networkSynchronized}, else the persistent codec carried as NBT. The NBT form throws
+     * {@code EncoderException} or {@code DecoderException} with a message that starts with this type's id, or with
+     * {@code "unregistered data component"} for a type that was never registered; the original exception is the
+     * cause. Any other exception thrown by the persistent codec passes through unchanged, without the prefix. A codec
+     * given to {@link Builder#networkSynchronized} is returned as is.
      *
      * @return the stream codec
      */
@@ -95,9 +119,47 @@ public final class DataComponentType<T> {
         return false;
     }
 
-    /** Sets the id once; called by the registry only. */
+    /**
+     * Prefixes the id to the encode and decode errors of the default stream codec, keeping the exception type and
+     * the cause. The id is read when an error happens, since it is bound after construction.
+     */
+    private StreamCodec<RegistryFriendlyByteBuf, T> namingErrors(StreamCodec<RegistryFriendlyByteBuf, T> base) {
+        return StreamCodec.of(
+                (buf, value) -> {
+                    try {
+                        base.encode(buf, value);
+                    } catch (EncoderException e) {
+                        throw new EncoderException(errorPrefix() + e.getMessage(), e);
+                    }
+                },
+                buf -> {
+                    try {
+                        return base.decode(buf);
+                    } catch (DecoderException e) {
+                        throw new DecoderException(errorPrefix() + e.getMessage(), e);
+                    }
+                });
+    }
+
+    private String errorPrefix() {
+        ResourceLocation current = id;
+        return (current != null ? current.toString() : "unregistered data component") + ": ";
+    }
+
+    /** Sets the id once; called by the registry and {@link #vanilla} only. */
     void bind(ResourceLocation newId) {
         this.id = newId;
+    }
+
+    /** The accessor of a vanilla type, or null for a kit type stored under {@code seamkit:components}. */
+    @Nullable
+    VanillaAccessor<T> vanillaAccessor() {
+        return vanillaAccessor;
+    }
+
+    /** Whether this vanilla type is read-only on 1.20.1 ({@code set} and {@code remove} throw). */
+    boolean isReadOnly() {
+        return readOnly;
     }
 
     /** Storage dispatch point: decodes a stored tag. Returns empty on failure, warning once per id. */
@@ -177,7 +239,7 @@ public final class DataComponentType<T> {
             if (codec == null) {
                 throw new IllegalStateException("component type needs a persistent codec");
             }
-            return new DataComponentType<>(codec, streamCodec);
+            return new DataComponentType<>(codec, streamCodec, null, false);
         }
     }
 }

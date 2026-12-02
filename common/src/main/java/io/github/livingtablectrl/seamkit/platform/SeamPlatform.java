@@ -1,7 +1,10 @@
 package io.github.livingtablectrl.seamkit.platform;
 
 import java.util.Optional;
+import javax.annotation.Nullable;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.world.food.FoodProperties;
+import net.minecraft.world.item.ItemStack;
 
 /** The few things the kit needs from the loader it runs on. One implementation per loader module. */
 public interface SeamPlatform {
@@ -39,4 +42,17 @@ public interface SeamPlatform {
      * @return true if the loader has that mod loaded
      */
     boolean isModLoaded(String modId);
+
+    /**
+     * The food properties of a stack, as the loader computes them. Internal: it backs
+     * {@code DataComponents.FOOD} and is not a stable API for other mods.
+     *
+     * <p>On Forge this is the stack-aware {@code IForgeItemStack#getFoodProperties(null)}, so items that override it
+     * per stack are honoured. On Fabric it is the item's {@code getFoodProperties()}.
+     *
+     * @param stack a non-empty stack
+     * @return the properties, or null when the stack is not food
+     */
+    @Nullable
+    FoodProperties foodProperties(ItemStack stack);
 }

@@ -19,8 +19,10 @@ import java.util.function.ToIntFunction;
 import net.minecraft.core.Holder;
 import net.minecraft.core.Registry;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.ListTag;
 import net.minecraft.nbt.NbtAccounter;
 import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.nbt.TagTypes;
 import net.minecraft.network.FriendlyByteBuf;
@@ -49,6 +51,8 @@ public final class ByteBufCodecs {
     /** Largest initial capacity requested from a collection factory, so a hostile count cannot force a big one. */
     private static final int MAX_INITIAL_CAPACITY = 65536;
     private static final int MAX_STRING = 32767;
+    /** The most bytes {@code DataOutput.writeUTF}, and so an NBT string, can hold. */
+    private static final int MAX_NBT_STRING_BYTES = 65535;
 
     /** A boolean as one byte. */
     public static final StreamCodec<ByteBuf, Boolean> BOOL =
@@ -94,21 +98,30 @@ public final class ByteBufCodecs {
 
     /**
      * Any NBT tag except the end tag: the tag type id, then the payload. Reading is limited to vanilla's 2 MiB NBT
-     * quota. Null and the end tag are rejected when encoding, and the end tag when decoding.
+     * quota. Null and the end tag are rejected when encoding, and the end tag when decoding. A string value or a
+     * compound key anywhere in the tag longer than NBT's 65535 (modified) UTF-8 bytes throws {@link EncoderException}
+     * before anything is written; vanilla (and so 1.21's codec) would silently write an empty string for a value,
+     * and fail partway through the write for a key.
      */
     public static final StreamCodec<ByteBuf, Tag> TAG = StreamCodec.of(ByteBufCodecs::writeTag, ByteBufCodecs::readTag);
 
     /**
      * A compound tag. Unlike vanilla's nullable {@code writeNbt}, null is rejected on both sides, as in 1.21: encoding
-     * null throws {@link EncoderException} and decoding the end-tag marker throws {@link DecoderException}.
+     * null throws {@link EncoderException} and decoding the end-tag marker throws {@link DecoderException}. Like
+     * {@link #TAG}, a string value or compound key over 65535 UTF-8 bytes throws {@link EncoderException} before
+     * anything is written, where 1.21 would silently write an empty string for a value, and fail partway through the
+     * write for a key. Reading is limited to vanilla's 2 MiB NBT quota.
      */
     public static final StreamCodec<ByteBuf, CompoundTag> COMPOUND_TAG = StreamCodec.of(
             ByteBufCodecs::writeCompound, ByteBufCodecs::readCompound);
 
-    /** An optional compound tag; {@link Optional#empty()} is the single end-tag byte on the wire. */
+    /**
+     * An optional compound tag; {@link Optional#empty()} is the single end-tag byte on the wire. A present tag
+     * follows {@link #COMPOUND_TAG}'s rules, including the 65535-byte check of string values and keys, which throws
+     * {@link EncoderException} before anything is written.
+     */
     public static final StreamCodec<ByteBuf, Optional<CompoundTag>> OPTIONAL_COMPOUND_TAG = StreamCodec.of(
-            (buf, value) -> friendly(buf).writeNbt(value.orElse(null)),
-            buf -> Optional.ofNullable(readNbtOrNull(buf)));
+            ByteBufCodecs::writeOptionalCompound, buf -> Optional.ofNullable(readNbtOrNull(buf)));
 
     private ByteBufCodecs() {}
 
@@ -506,13 +519,52 @@ public final class ByteBufCodecs {
         if (tag == null || tag.getId() == 0) {
             throw new EncoderException("Cannot encode a null or end tag");
         }
+        requireWritableStrings(tag);
         try {
             ByteBufOutputStream out = new ByteBufOutputStream(buf);
             out.writeByte(tag.getId());
             tag.write(out);
         } catch (IOException e) {
-            throw new EncoderException("Failed to write tag", e);
+            // Over-long strings and keys are caught above; say why anything else failed, not just that it did.
+            throw new EncoderException("Failed to write tag: " + e.getMessage(), e);
         }
+    }
+
+    /**
+     * Rejects any string value that vanilla's {@code StringTag.write} would silently replace with "", and any compound
+     * key that {@code writeUTF} would refuse partway through the write.
+     */
+    private static void requireWritableStrings(Tag tag) {
+        if (tag instanceof StringTag string) {
+            requireWritableUtf("string", string.getAsString());
+        } else if (tag instanceof CompoundTag compound) {
+            for (String key : compound.getAllKeys()) {
+                requireWritableUtf("key", key);
+                requireWritableStrings(compound.get(key));
+            }
+        } else if (tag instanceof ListTag list) {
+            for (Tag element : list) {
+                requireWritableStrings(element);
+            }
+        }
+    }
+
+    private static void requireWritableUtf(String what, String value) {
+        long bytes = modifiedUtf8Length(value);
+        if (bytes > MAX_NBT_STRING_BYTES) {
+            throw new EncoderException("NBT " + what + " too long: " + bytes + " UTF-8 bytes, the limit is "
+                    + MAX_NBT_STRING_BYTES);
+        }
+    }
+
+    /** The length {@code DataOutput.writeUTF} would write for the string, without its 2-byte length prefix. */
+    private static long modifiedUtf8Length(String value) {
+        long bytes = 0;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            bytes += c >= 0x0001 && c <= 0x007F ? 1 : c <= 0x07FF ? 2 : 3;
+        }
+        return bytes;
     }
 
     private static Tag readTag(ByteBuf buf) {
@@ -535,7 +587,13 @@ public final class ByteBufCodecs {
         if (tag == null) {
             throw new EncoderException("Cannot encode a null compound tag");
         }
+        requireWritableStrings(tag);
         friendly(buf).writeNbt(tag);
+    }
+
+    private static void writeOptionalCompound(ByteBuf buf, Optional<CompoundTag> value) {
+        value.ifPresent(ByteBufCodecs::requireWritableStrings);
+        friendly(buf).writeNbt(value.orElse(null));
     }
 
     private static CompoundTag readCompound(ByteBuf buf) {

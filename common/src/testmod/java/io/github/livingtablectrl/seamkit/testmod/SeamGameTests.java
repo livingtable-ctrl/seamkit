@@ -1,13 +1,20 @@
 package io.github.livingtablectrl.seamkit.testmod;
 
+import io.github.livingtablectrl.seamkit.component.Components;
+import io.github.livingtablectrl.seamkit.component.DataComponents;
+import io.github.livingtablectrl.seamkit.component.vanilla.DyedItemColor;
+import io.github.livingtablectrl.seamkit.component.vanilla.ItemLore;
 import io.github.livingtablectrl.seamkit.platform.Services;
+import java.util.List;
 import java.util.Set;
 import net.minecraft.core.BlockPos;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.animal.Pig;
+import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.level.block.Blocks;
@@ -65,6 +72,32 @@ public class SeamGameTests {
         CompoundTag tag = pig.saveWithoutId(new CompoundTag());
         h.assertTrue(COEXISTENCE || !tag.contains("ForgeCaps"), "pig tag has ForgeCaps: " + tag);
         h.assertTrue(!tag.toString().contains("seamkit"), "pig tag mentions seamkit: " + tag);
+        h.succeed();
+    }
+
+    // R74: vanilla components are views onto vanilla NBT, so they survive a save and reload on both loaders.
+    @GameTest(template = "empty")
+    public static void vanillaComponentsSaveAndReload(GameTestHelper h) {
+        Component name = Component.literal("Seam helmet");
+        ItemLore lore = new ItemLore(List.of(Component.literal("line one"), Component.literal("line two")));
+        DyedItemColor dye = new DyedItemColor(0x3366FF, false);
+        ItemStack helmet = new ItemStack(Items.LEATHER_HELMET);
+        Components.set(helmet, DataComponents.CUSTOM_NAME, name);
+        Components.set(helmet, DataComponents.LORE, lore);
+        Components.set(helmet, DataComponents.DYED_COLOR, dye);
+
+        ItemStack reloaded = ItemStack.of(helmet.save(new CompoundTag()));
+        h.assertTrue(name.equals(Components.get(reloaded, DataComponents.CUSTOM_NAME)),
+                "custom name lost on reload: " + reloaded.getTag());
+        h.assertTrue(lore.equals(Components.get(reloaded, DataComponents.LORE)),
+                "lore lost on reload: " + reloaded.getTag());
+        h.assertTrue(dye.equals(Components.get(reloaded, DataComponents.DYED_COLOR)),
+                "hidden dye lost on reload: " + reloaded.getTag());
+
+        FoodProperties food = Components.get(new ItemStack(Items.APPLE), DataComponents.FOOD);
+        h.assertTrue(food != null && food.getNutrition() == 4, "apple food should have nutrition 4");
+        Integer maxDamage = Components.get(new ItemStack(Items.DIAMOND_SWORD), DataComponents.MAX_DAMAGE);
+        h.assertTrue(Integer.valueOf(1561).equals(maxDamage), "diamond sword max damage was " + maxDamage);
         h.succeed();
     }
 }

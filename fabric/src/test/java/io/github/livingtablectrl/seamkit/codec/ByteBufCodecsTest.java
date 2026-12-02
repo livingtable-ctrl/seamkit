@@ -182,6 +182,94 @@ class ByteBufCodecsTest {
         buf.release();
     }
 
+    /** A compound holding a string of 40000 two-byte characters (80000 UTF-8 bytes) inside a nested list. */
+    private static CompoundTag overLongNested() {
+        CompoundTag inner = new CompoundTag();
+        inner.putString("big", "\u00e9".repeat(40000));
+        ListTag list = new ListTag();
+        list.add(inner);
+        CompoundTag middle = new CompoundTag();
+        middle.put("list", list);
+        CompoundTag outer = new CompoundTag();
+        outer.putInt("n", 1);
+        outer.put("middle", middle);
+        return outer;
+    }
+
+    /** A compound holding one string of exactly 65535 UTF-8 bytes, the most NBT can hold. */
+    private static CompoundTag atLimit() {
+        CompoundTag tag = new CompoundTag();
+        tag.putString("max", "a".repeat(65535));
+        return tag;
+    }
+
+    /** Encoding must throw naming the byte count and the limit, and must not write a single byte. */
+    private static <V> void assertRejectsOverLong(StreamCodec<ByteBuf, V> codec, V value) {
+        assertRejectsOverLong(codec, value, 80000);
+    }
+
+    private static <V> void assertRejectsOverLong(StreamCodec<ByteBuf, V> codec, V value, long bytes) {
+        ByteBuf buf = Unpooled.buffer();
+        try {
+            EncoderException e = assertThrows(EncoderException.class, () -> codec.encode(buf, value));
+            assertTrue(e.getMessage().contains(bytes + " UTF-8 bytes"), e.getMessage());
+            assertTrue(e.getMessage().contains("65535"), e.getMessage());
+            assertEquals(0, buf.writerIndex(), "nothing may be written before the error");
+        } finally {
+            buf.release();
+        }
+    }
+
+    /** A compound whose nested compound has a key of 70000 one-byte characters. */
+    private static CompoundTag overLongKey() {
+        CompoundTag inner = new CompoundTag();
+        inner.putInt("k".repeat(70000), 1);
+        CompoundTag outer = new CompoundTag();
+        outer.put("inner", inner);
+        return outer;
+    }
+
+    @Test
+    void tagRejectsOverLongStrings() {
+        assertRejectsOverLong(ByteBufCodecs.TAG, overLongNested());
+        assertRejectsOverLong(ByteBufCodecs.TAG, StringTag.valueOf("\u00e9".repeat(40000)));
+        assertRejectsOverLong(ByteBufCodecs.TAG, overLongKey(), 70000);
+        assertRoundTrip(ByteBufCodecs.TAG, atLimit());
+    }
+
+    @Test
+    void compoundTagRejectsOverLongStrings() {
+        assertRejectsOverLong(ByteBufCodecs.COMPOUND_TAG, overLongNested());
+        assertRejectsOverLong(ByteBufCodecs.COMPOUND_TAG, overLongKey(), 70000);
+        assertRoundTrip(ByteBufCodecs.COMPOUND_TAG, atLimit());
+    }
+
+    /**
+     * Pins the byte counting to writeUTF's modified UTF-8: NUL takes 2 bytes, U+0800 and up 3, and a supplementary
+     * character is a surrogate pair of 3 bytes each.
+     */
+    @Test
+    void nbtStringLimitCountsModifiedUtf8() {
+        String nulsAtLimit = "\u0000".repeat(32767) + "a";
+        assertRoundTrip(ByteBufCodecs.TAG, StringTag.valueOf(nulsAtLimit));
+        assertRejectsOverLong(ByteBufCodecs.TAG, StringTag.valueOf("\u0000".repeat(32768)), 65536);
+
+        String eurosAtLimit = "\u20ac".repeat(21845);
+        assertRoundTrip(ByteBufCodecs.TAG, StringTag.valueOf(eurosAtLimit));
+        assertRejectsOverLong(ByteBufCodecs.TAG, StringTag.valueOf(eurosAtLimit + "a"), 65536);
+
+        String pairs = "\ud83d\ude00".repeat(10922);
+        assertRoundTrip(ByteBufCodecs.TAG, StringTag.valueOf(pairs + "abc"));
+        assertRejectsOverLong(ByteBufCodecs.TAG, StringTag.valueOf(pairs + "abcd"), 65536);
+    }
+
+    @Test
+    void optionalCompoundTagRejectsOverLongStrings() {
+        assertRejectsOverLong(ByteBufCodecs.OPTIONAL_COMPOUND_TAG, Optional.of(overLongNested()));
+        assertRejectsOverLong(ByteBufCodecs.OPTIONAL_COMPOUND_TAG, Optional.of(overLongKey()), 70000);
+        assertRoundTrip(ByteBufCodecs.OPTIONAL_COMPOUND_TAG, Optional.of(atLimit()));
+    }
+
     /** Writes var-int, var-long, string, byte array and compound through the buffer and reads them back. */
     private static byte[] encodeSample(ByteBuf buf) {
         CompoundTag compound = new CompoundTag();

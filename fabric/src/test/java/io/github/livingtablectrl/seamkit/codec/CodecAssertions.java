@@ -9,18 +9,18 @@ import java.util.function.BiConsumer;
 import net.minecraft.core.RegistryAccess;
 
 /** Shared round-trip assertion for codec tests. */
-final class CodecAssertions {
+public final class CodecAssertions {
     private CodecAssertions() {}
 
     /**
      * Encodes the value, decodes it again, and asserts the result equals the input and no bytes are left over.
      */
-    static <V> void assertRoundTrip(StreamCodec<? super ByteBuf, V> codec, V value) {
+    public static <V> void assertRoundTrip(StreamCodec<? super ByteBuf, V> codec, V value) {
         assertRoundTrip(codec, value, (expected, actual) -> assertEquals(expected, actual));
     }
 
     /** Same as {@link #assertRoundTrip(StreamCodec, Object)} with a custom equality assertion (for arrays). */
-    static <V> void assertRoundTrip(
+    public static <V> void assertRoundTrip(
             StreamCodec<? super ByteBuf, V> codec, V value, BiConsumer<V, V> assertSame) {
         ByteBuf buf = Unpooled.buffer();
         try {
@@ -37,13 +37,13 @@ final class CodecAssertions {
      * Same as {@link #assertRoundTrip(StreamCodec, Object)} for codecs that need registries: the buffer is a
      * {@link RegistryFriendlyByteBuf} over the given access.
      */
-    static <V> void assertRoundTrip(
+    public static <V> void assertRoundTrip(
             StreamCodec<? super RegistryFriendlyByteBuf, V> codec, V value, RegistryAccess access) {
         assertRoundTrip(codec, value, access, (expected, actual) -> assertEquals(expected, actual));
     }
 
     /** Same as the registry round-trip above with a custom equality assertion (for types without equals). */
-    static <V> void assertRoundTrip(
+    public static <V> void assertRoundTrip(
             StreamCodec<? super RegistryFriendlyByteBuf, V> codec,
             V value,
             RegistryAccess access,
@@ -64,7 +64,7 @@ final class CodecAssertions {
      * launcher and the Fabric test class loader each hold their own copy of the opentest4j classes, so
      * {@code assertThrows(AssertionFailedError.class, ...)} cannot see the other copy's instances.
      */
-    static void assertFailsAssertion(Runnable action) {
+    public static void assertFailsAssertion(Runnable action) {
         assertFailsAssertion(action, "");
     }
 
@@ -72,7 +72,7 @@ final class CodecAssertions {
      * Like {@link #assertFailsAssertion(Runnable)}, and also requires the failure message to contain the given
      * text, so a failure from a different assertion does not satisfy the expectation.
      */
-    static void assertFailsAssertion(Runnable action, String messageContains) {
+    public static void assertFailsAssertion(Runnable action, String messageContains) {
         try {
             action.run();
         } catch (AssertionError e) {
