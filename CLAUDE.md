@@ -209,7 +209,12 @@ The owner left these to the assistant. Each is a ruling, recorded on 2026-11-30.
 - **Unknown ids:**
   - Reads leave unknown ids alone, and writes merge into the compound.
   - The kit never rewrites the compound wholesale, so ids from removed mods survive.
-- **Vanilla components** (`VanillaComponents`) keep writing vanilla's own NBT locations. They are views onto vanilla data, not component data.
+- **Vanilla components** (`DataComponents`) keep writing vanilla's own NBT locations. They are views onto vanilla data, not component data.
+- **`CUSTOM_DATA`** (owner decision, 2026-12-01) never wipes another mod's NBT:
+  - A plain `set` only adds or overwrites keys.
+  - A read-modify-write (`Components.update`, `CustomData.update`) also deletes the keys the mod removed.
+  - Removing `CUSTOM_DATA` as a whole throws.
+  - Vanilla's own item keys and `seamkit:components` are hidden from it and never written or deleted through it.
 - **Upgrade path to 1.21:** the 1.20.5 upgrade moves `seamkit:components` verbatim into `minecraft:custom_data`. A 1.21-side hook then moves each known id into its real component. `NOTES/component-mapping.md` lists every id with its 1.21 target and codec notes.
 
 ### API-shape compile test
@@ -241,6 +246,8 @@ The owner left these to the assistant. Each is a ruling, recorded on 2026-11-30.
 - **Component storage:** under the `seamkit:components` compound, not at the top level. This replaces the design's §6.2 storage rule.
 - **Lazy registration:** the design had the kit register `seamkit:copy_components` unconditionally. It is now opt-in.
 - **Commits:** the design and plan said "commit after every task". It is now "stage, report, the owner approves, then commit".
+- **Vanilla components class name** (owner decision, 2026-12-01): `DataComponents`, 1.21's own name, so ported code changes only its imports. The design called it `VanillaComponents`.
+- **`CUSTOM_DATA` writes** (owner decision, 2026-12-01): a plain `set` never deletes, as described under "NBT layout". The design said only that `set` merges.
 - **New checks** (beyond the design):
   - the API-shape compile test;
   - the no-mixin jar check;

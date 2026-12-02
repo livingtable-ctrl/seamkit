@@ -103,7 +103,7 @@ The kit has failed, even if it works, if any of these happen:
 ```
 seamkit-common  (vanilla 1.20.1 API + pure-vanilla implementations; published for compileOnly use)
   ├─ codec       StreamCodec, ByteBufCodecs, RegistryFriendlyByteBuf, SeamCodecs
-  ├─ component   DataComponentType, Components, VanillaComponents, BlockEntityComponents, loot function
+  ├─ component   DataComponentType, Components, DataComponents, BlockEntityComponents, loot function
   ├─ network     CustomPacketPayload, Payloads, PacketDistributor-style senders, PayloadContext
   ├─ attachment  AttachmentType, Attachments
   └─ compat      Ids, RecipeInput adapters, RecipeHolder stand-in, ItemInteractionResult bridge
@@ -151,7 +151,7 @@ Mirrored types keep the 1.21 simple name and method names, in the kit's package.
 - **Decode cache.**
   - `get` decodes through a codec on every call. Milestone M2 benchmarks this on a tooltip/render-heavy path.
   - If the cost matters, add an optional cache keyed by the sub-tag's identity, checked for equality because tags can be changed behind the kit's back.
-- **`VanillaComponents`** maps the 1.21 vanilla components the consumers read onto 1.20.1's native NBT. It follows **vanilla's own write rules, not the kit's default-elision rules**. Examples:
+- **`DataComponents`** maps the 1.21 vanilla components the consumers read onto 1.20.1's native NBT. It follows **vanilla's own write rules, not the kit's default-elision rules**. Examples:
   - `DAMAGE` → `Damage`. Vanilla always writes `Damage:0` on damageable stacks.
   - `CUSTOM_NAME` → `display.Name`.
   - `LORE` → `display.Lore`.
@@ -270,7 +270,7 @@ The ports don't exist yet, so this is one joint plan. The milestones:
    - CI from day one also runs the **byte-identical save test**: a vanilla chest, sign, entity and chunk saved with and without the kit.
 2. **M1: codecs.** Includes JUnit round-trips of every `ByteBufCodecs` entry and the `SeamCodecs` item stack, with counts above 127 and full NBT.
 3. **M2: components.**
-   - Storage, defaults, `VanillaComponents` for Bibliocraft's 9 reads, `copy_components`, and the decode-cost benchmark.
+   - Storage, defaults, `DataComponents` for Bibliocraft's 9 reads, `copy_components`, and the decode-cost benchmark.
    - **Stacking GameTests:** crafted vs creative vs `getDefaultInstance()` vs a block drop.
 4. **M3: networking.** Both backends, main-thread dispatch, discriminator and hash rules, and size limits.
 5. **M4: the Bibliocraft Forge port, built on the kit.** This follows its port plan, with `BCItemData` and `BCNetwork` replaced by the kit. Kit gaps are fixed in the kit.
@@ -348,7 +348,7 @@ Part of each port's components and networking budget is absorbed by the kit. Re-
 - The lowest supported Forge 47.x build.
 - Maven host and CI provider.
 - Whether a decode cache is needed (after the benchmark).
-- The `VanillaComponents` inventory beyond the two consumers' reads.
+- The `DataComponents` inventory beyond the two consumers' reads.
 - Payload splitting, if the Cobblemon spike needs it.
 - Licence header format.
 
@@ -371,7 +371,7 @@ Part of each port's components and networking budget is absorbed by the kit. Re-
 - Packaging and `ServiceLoader` (M2) fixed.
 - Version ranges and Connector (M3) fixed.
 - G4 rewritten honestly (M4).
-- `VanillaComponents` write rules (M5) fixed.
+- `DataComponents` write rules (M5) fixed.
 - `copy_components` loot function (M6) added.
 - Fabric tracking order (M7) fixed.
 - Item-stack codec (M8) fixed.
