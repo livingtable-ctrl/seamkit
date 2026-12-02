@@ -153,6 +153,12 @@ public final class DataComponentType<T> {
         return (current != null ? current.toString() : "unregistered data component") + ": ";
     }
 
+    /** The id, or null for a type that was never registered. Never throws. */
+    @Nullable
+    ResourceLocation idOrNull() {
+        return id;
+    }
+
     /** Sets the id once; called by the registry and {@link #vanilla} only. */
     void bind(ResourceLocation newId) {
         this.id = newId;

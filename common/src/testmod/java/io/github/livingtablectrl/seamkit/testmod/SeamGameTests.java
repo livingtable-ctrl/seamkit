@@ -1,7 +1,10 @@
 package io.github.livingtablectrl.seamkit.testmod;
 
+import io.github.livingtablectrl.seamkit.compat.Ids;
 import io.github.livingtablectrl.seamkit.component.Components;
+import io.github.livingtablectrl.seamkit.component.CopyComponentsFunction;
 import io.github.livingtablectrl.seamkit.component.DataComponents;
+import io.github.livingtablectrl.seamkit.component.SeamLoot;
 import io.github.livingtablectrl.seamkit.component.vanilla.DyedItemColor;
 import io.github.livingtablectrl.seamkit.component.vanilla.Filterable;
 import io.github.livingtablectrl.seamkit.component.vanilla.ItemContainerContents;
@@ -14,20 +17,31 @@ import java.util.List;
 import java.util.Set;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceLocation;
+import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.animal.Pig;
 import net.minecraft.world.food.FoodProperties;
+import net.minecraft.world.item.BlockItem;
+import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.storage.loot.functions.LootItemFunctionType;
+import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.BlockHitResult;
+import net.minecraft.world.phys.Vec3;
 
 /**
  * GameTests registered by both loaders. All use the empty 3x3x3 structure.
@@ -157,6 +171,158 @@ public class SeamGameTests {
         WrittenBookContent resolved = Components.get(bookBack, DataComponents.WRITTEN_BOOK_CONTENT);
         h.assertTrue(resolved != null && resolved.resolved(), "the book should be resolved: " + bookBack.getTag());
         h.succeed();
+    }
+
+    // R105: a crafted, a creative (default instance) and an explicitly defaulted note block item are the same stack.
+    @GameTest(template = "empty")
+    public static void craftedCreativeDefaultStack(GameTestHelper h) {
+        Item item = SeamTestMod.NOTE_BLOCK_ITEM.get();
+        ItemStack crafted = new ItemStack(item);
+        ItemStack creative = item.getDefaultInstance();
+        ItemStack defaulted = new ItemStack(item);
+        Components.set(defaulted, SeamTestMod.NOTE, Note.EMPTY);
+        h.assertTrue(ItemStack.isSameItemSameTags(crafted, creative), "crafted vs creative: " + creative.getTag());
+        h.assertTrue(ItemStack.isSameItemSameTags(crafted, defaulted), "crafted vs defaulted: " + defaulted.getTag());
+        h.assertTrue(ItemStack.isSameItemSameTags(creative, defaulted), "creative vs defaulted");
+        h.succeed();
+    }
+
+    // R105: a note block placed from a plain item and broken untouched drops a stack that stacks with a crafted one.
+    @GameTest(template = "empty")
+    public static void dropOfUntouchedBlockStacksWithCrafted(GameTestHelper h) {
+        BlockPos pos = new BlockPos(1, 1, 1);
+        placeNoteBlock(h, pos, new ItemStack(SeamTestMod.NOTE_BLOCK_ITEM.get()));
+        ItemStack drop = breakAndTakeDrop(h, pos);
+        h.assertTrue(ItemStack.isSameItemSameTags(drop, new ItemStack(SeamTestMod.NOTE_BLOCK_ITEM.get())),
+                "the untouched drop should stack with a crafted item, tag was " + drop.getTag());
+        h.succeed();
+    }
+
+    // R105: a note set on the item reaches the block entity on placement and comes back on the drop.
+    @GameTest(template = "empty")
+    public static void dropCarriesNonDefaultNote(GameTestHelper h) {
+        BlockPos pos = new BlockPos(1, 1, 1);
+        Note note = new Note("hi", 3);
+        ItemStack placed = new ItemStack(SeamTestMod.NOTE_BLOCK_ITEM.get());
+        Components.set(placed, SeamTestMod.NOTE, note);
+        placeNoteBlock(h, pos, placed);
+        h.assertTrue(h.getBlockEntity(pos) instanceof NoteTestBlockEntity be && note.equals(be.note()),
+                "the block entity should hold the item's note");
+        ItemStack drop = breakAndTakeDrop(h, pos);
+        h.assertTrue(note.equals(Components.get(drop, SeamTestMod.NOTE)), "the drop lost the note: " + drop.getTag());
+        CompoundTag tag = drop.getTag();
+        h.assertTrue(tag != null && tag.getCompound("seamkit:components").contains(SeamTestMod.NOTE.id().toString()),
+                "the note should be under seamkit:components: " + tag);
+        h.assertTrue(!tag.contains("BlockEntityTag"), "the drop must not carry BlockEntityTag: " + tag);
+        h.succeed();
+    }
+
+    // R110: a stack carrying the block entity's own NBT in BlockEntityTag (creative Ctrl+pick, /give) and no kit
+    // components keeps what vanilla's load restored: applyFromItem must not overwrite it with the item default.
+    // The tag is built as 1.20.1's Ctrl+pick builds it: saveWithFullMetadata, then BlockItem.setBlockEntityData.
+    @GameTest(template = "empty")
+    public static void placedFromBlockEntityTagKeepsNote(GameTestHelper h) {
+        BlockPos pos = new BlockPos(1, 1, 1);
+        Note note = new Note("hi", 3);
+        Component name = Component.literal("Picked note");
+        NoteTestBlockEntity source =
+                new NoteTestBlockEntity(BlockPos.ZERO, SeamTestMod.NOTE_BLOCK.get().defaultBlockState());
+        source.setNote(note);
+        source.setCustomName(name);
+        ItemStack placed = new ItemStack(SeamTestMod.NOTE_BLOCK_ITEM.get());
+        BlockItem.setBlockEntityData(placed, source.getType(), source.saveWithFullMetadata());
+        CompoundTag blockEntityTag = placed.getTag() == null ? null : placed.getTag().getCompound("BlockEntityTag");
+        h.assertTrue(blockEntityTag != null && blockEntityTag.contains("id") && blockEntityTag.contains("note"),
+                "the picked stack should carry the block entity's NBT with its id: " + placed.getTag());
+        ItemStack renamed = placed.copy();
+        placeNoteBlock(h, pos, placed);
+        h.assertTrue(h.getBlockEntity(pos) instanceof NoteTestBlockEntity be && note.equals(be.note())
+                        && name.equals(be.customName()),
+                "the block entity should keep the note and name loaded from BlockEntityTag");
+
+        // R115: the same stack renamed in an anvil (display.Name): nothing is applied from the item, so the block's
+        // setPlacedBy applies the hover name itself and the new name wins, as in vanilla 1.20.1 and 1.21.
+        BlockPos other = new BlockPos(0, 1, 0);
+        Component newName = Component.literal("Renamed note");
+        renamed.setHoverName(newName);
+        placeNoteBlock(h, other, renamed);
+        h.assertTrue(h.getBlockEntity(other) instanceof NoteTestBlockEntity be && note.equals(be.note())
+                        && newName.equals(be.customName()),
+                "the renamed stack's new name should win over the name in BlockEntityTag");
+        h.succeed();
+    }
+
+    // R112: a block entity collecting CONTAINER and CUSTOM_NAME next to a kit component at its default drops a stack
+    // with BlockEntityTag.Items (the kit's own CONTAINER view), display.Name and no seamkit:components; placing that
+    // stack must still apply the components, so both survive drop -> place.
+    @GameTest(template = "empty")
+    public static void dropKeepsContainerAndCustomName(GameTestHelper h) {
+        BlockPos pos = new BlockPos(1, 1, 1);
+        ItemContainerContents contents = ItemContainerContents.fromItems(
+                List.of(new ItemStack(Items.DIAMOND, 2), ItemStack.EMPTY, new ItemStack(Items.STONE, 16)));
+        Component name = Component.literal("Seam note box");
+        ItemStack placed = new ItemStack(SeamTestMod.NOTE_BLOCK_ITEM.get());
+        Components.set(placed, DataComponents.CONTAINER, contents);
+        Components.set(placed, DataComponents.CUSTOM_NAME, name);
+        placeNoteBlock(h, pos, placed);
+        h.assertTrue(h.getBlockEntity(pos) instanceof NoteTestBlockEntity be && contents.equals(be.contents())
+                        && name.equals(be.customName()),
+                "the block entity should take the item's contents and name: " + placed.getTag());
+
+        ItemStack drop = breakAndTakeDrop(h, pos);
+        CompoundTag tag = drop.getTag();
+        h.assertTrue(tag != null && tag.getCompound("BlockEntityTag").getAllKeys().equals(Set.of("Items"))
+                        && !tag.contains("seamkit:components"),
+                "the drop should carry only BlockEntityTag.Items and no seamkit:components: " + tag);
+        h.assertTrue(contents.equals(Components.get(drop, DataComponents.CONTAINER))
+                        && name.equals(Components.get(drop, DataComponents.CUSTOM_NAME)),
+                "the drop lost the contents or the name: " + tag);
+
+        placeNoteBlock(h, pos, drop);
+        h.assertTrue(h.getBlockEntity(pos) instanceof NoteTestBlockEntity be && contents.equals(be.contents())
+                        && name.equals(be.customName()) && Note.EMPTY.equals(be.note()),
+                "placing the drop should restore the contents and the name: " + tag);
+        h.succeed();
+    }
+
+    // R101 / M1: with the game running, the loader's real registration path reports "too late" and changes nothing;
+    // the test mod's own opt-in (made in time) registered the type, so a further opt-in is a silent no-op.
+    @GameTest(template = "empty")
+    public static void lateLootOptInIsRefused(GameTestHelper h) {
+        ResourceLocation probe = SeamTestMod.id("late_loot_probe");
+        LootItemFunctionType probeType =
+                new LootItemFunctionType(CopyComponentsFunction.COPY_COMPONENTS_TYPE.getSerializer());
+        h.assertTrue(!Services.PLATFORM.registerLootFunctionType(probe, probeType),
+                "a late registration should report too late");
+        h.assertTrue(!BuiltInRegistries.LOOT_FUNCTION_TYPE.containsKey(probe), "the late probe must not be registered");
+        SeamLoot.enableCopyComponents();
+        h.assertTrue(BuiltInRegistries.LOOT_FUNCTION_TYPE.containsKey(Ids.of("seamkit", "copy_components")),
+                "seamkit:copy_components should be registered by the test mod's opt-in");
+        h.succeed();
+    }
+
+    /** Places the note block the way a player does, so {@code setPlacedBy} runs with the stack. */
+    private static void placeNoteBlock(GameTestHelper h, BlockPos pos, ItemStack stack) {
+        BlockPos abs = h.absolutePos(pos);
+        BlockHitResult hit = new BlockHitResult(Vec3.atCenterOf(abs), Direction.UP, abs, false);
+        BlockPlaceContext context = new BlockPlaceContext(h.makeMockPlayer(), InteractionHand.MAIN_HAND, stack, hit);
+        ((BlockItem) stack.getItem()).place(context);
+        h.assertBlockPresent(SeamTestMod.NOTE_BLOCK.get(), pos);
+    }
+
+    /**
+     * Breaks the block with drops (its loot table runs with the block entity) and returns the one dropped stack,
+     * removing its item entity. {@code GameTestHelper#destroyBlock} cannot be used: on 1.20.1 it drops nothing.
+     */
+    private static ItemStack breakAndTakeDrop(GameTestHelper h, BlockPos pos) {
+        h.getLevel().destroyBlock(h.absolutePos(pos), true);
+        List<ItemEntity> drops = h.getLevel().getEntitiesOfClass(ItemEntity.class, new AABB(h.absolutePos(pos))
+                .inflate(1.0D));
+        h.assertTrue(drops.size() == 1, "expected one dropped item, found " + drops.size());
+        ItemStack drop = drops.get(0).getItem().copy();
+        drops.forEach(ItemEntity::discard);
+        h.assertTrue(drop.is(SeamTestMod.NOTE_BLOCK_ITEM.get()), "unexpected drop " + drop);
+        return drop;
     }
 
     private static ItemEnchantments enchantments(Enchantment enchantment, int level) {

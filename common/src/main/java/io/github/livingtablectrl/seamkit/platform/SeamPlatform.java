@@ -3,8 +3,10 @@ package io.github.livingtablectrl.seamkit.platform;
 import java.util.Optional;
 import javax.annotation.Nullable;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.item.ItemStack;
+import net.minecraft.world.level.storage.loot.functions.LootItemFunctionType;
 
 /** The few things the kit needs from the loader it runs on. One implementation per loader module. */
 public interface SeamPlatform {
@@ -55,4 +57,19 @@ public interface SeamPlatform {
      */
     @Nullable
     FoodProperties foodProperties(ItemStack stack);
+
+    /**
+     * Registers a loot function type in the game's loot function registry. Internal: it backs
+     * {@code SeamLoot.enableCopyComponents}, which calls it at most once and guards it; not a stable API for other
+     * mods. Logs nothing.
+     *
+     * <p>On Fabric the type is registered at once. On Forge it is registered in the kit's own {@code RegisterEvent}
+     * for the loot function registry, which this attaches to the kit's mod event bus.
+     *
+     * @param id the id
+     * @param type the type
+     * @return true if the type is registered, or will be in the coming registry event; false if it is too late
+     *     (the registry is frozen, or its registry event has passed), in which case nothing was done
+     */
+    boolean registerLootFunctionType(ResourceLocation id, LootItemFunctionType type);
 }
