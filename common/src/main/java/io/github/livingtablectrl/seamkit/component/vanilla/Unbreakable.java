@@ -2,6 +2,9 @@ package io.github.livingtablectrl.seamkit.component.vanilla;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import io.github.livingtablectrl.seamkit.codec.ByteBufCodecs;
+import io.github.livingtablectrl.seamkit.codec.StreamCodec;
+import io.netty.buffer.ByteBuf;
 
 /**
  * Marks an item as unbreakable, the 1.20.1 stand-in for 1.21's {@code Unbreakable}. On 1.20.1 it is the item tag's
@@ -14,6 +17,10 @@ public record Unbreakable(boolean showInTooltip) {
     public static final Codec<Unbreakable> CODEC = RecordCodecBuilder.create(instance -> instance.group(
                     ValueCodecs.SHOW_IN_TOOLTIP.forGetter(Unbreakable::showInTooltip))
             .apply(instance, Unbreakable::new));
+
+    /** The tooltip flag as a boolean, as 1.21. */
+    public static final StreamCodec<ByteBuf, Unbreakable> STREAM_CODEC =
+            ByteBufCodecs.BOOL.map(Unbreakable::new, Unbreakable::showInTooltip);
 
     /**
      * A copy with a different tooltip setting.

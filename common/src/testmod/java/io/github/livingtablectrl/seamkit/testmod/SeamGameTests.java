@@ -3,11 +3,18 @@ package io.github.livingtablectrl.seamkit.testmod;
 import io.github.livingtablectrl.seamkit.component.Components;
 import io.github.livingtablectrl.seamkit.component.DataComponents;
 import io.github.livingtablectrl.seamkit.component.vanilla.DyedItemColor;
+import io.github.livingtablectrl.seamkit.component.vanilla.Filterable;
+import io.github.livingtablectrl.seamkit.component.vanilla.ItemContainerContents;
+import io.github.livingtablectrl.seamkit.component.vanilla.ItemEnchantments;
 import io.github.livingtablectrl.seamkit.component.vanilla.ItemLore;
+import io.github.livingtablectrl.seamkit.component.vanilla.WrittenBookContent;
 import io.github.livingtablectrl.seamkit.platform.Services;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
@@ -17,6 +24,8 @@ import net.minecraft.world.entity.animal.Pig;
 import net.minecraft.world.food.FoodProperties;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.item.enchantment.Enchantment;
+import net.minecraft.world.item.enchantment.Enchantments;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 
@@ -99,5 +108,60 @@ public class SeamGameTests {
         Integer maxDamage = Components.get(new ItemStack(Items.DIAMOND_SWORD), DataComponents.MAX_DAMAGE);
         h.assertTrue(Integer.valueOf(1561).equals(maxDamage), "diamond sword max damage was " + maxDamage);
         h.succeed();
+    }
+
+    // R89: the enchantment, book and container components survive a save and reload on both loaders.
+    @GameTest(template = "empty")
+    public static void contentComponentsSaveAndReload(GameTestHelper h) {
+        List<ItemStack> slots = new ArrayList<>();
+        ItemStack named = new ItemStack(Items.DIAMOND, 3);
+        named.setHoverName(Component.literal("Seam gem"));
+        slots.add(named);
+        for (int i = 1; i < 5; i++) {
+            slots.add(ItemStack.EMPTY);
+        }
+        slots.add(new ItemStack(Items.STONE, 16));
+        ItemContainerContents contents = ItemContainerContents.fromItems(slots);
+        ItemStack shulker = new ItemStack(Items.SHULKER_BOX);
+        Components.set(shulker, DataComponents.CONTAINER, contents);
+
+        ItemEnchantments sharpness = enchantments(Enchantments.SHARPNESS, 3).withTooltip(false);
+        ItemStack sword = new ItemStack(Items.DIAMOND_SWORD);
+        Components.set(sword, DataComponents.ENCHANTMENTS, sharpness);
+
+        ItemEnchantments mending = enchantments(Enchantments.MENDING, 1);
+        ItemStack enchantedBook = new ItemStack(Items.ENCHANTED_BOOK);
+        Components.set(enchantedBook, DataComponents.STORED_ENCHANTMENTS, mending);
+
+        WrittenBookContent content = new WrittenBookContent(Filterable.passThrough("Seam notes"), "Seam Kit", 0,
+                List.of(Filterable.passThrough(Component.literal("page one")),
+                        Filterable.passThrough(Component.literal("page two"))), false);
+        ItemStack book = new ItemStack(Items.WRITTEN_BOOK);
+        Components.set(book, DataComponents.WRITTEN_BOOK_CONTENT, content);
+
+        ItemStack shulkerBack = ItemStack.of(shulker.save(new CompoundTag()));
+        h.assertTrue(contents.equals(Components.get(shulkerBack, DataComponents.CONTAINER)),
+                "container lost on reload: " + shulkerBack.getTag());
+        ItemStack swordBack = ItemStack.of(sword.save(new CompoundTag()));
+        h.assertTrue(sharpness.equals(Components.get(swordBack, DataComponents.ENCHANTMENTS)),
+                "hidden enchantments lost on reload: " + swordBack.getTag());
+        ItemStack enchantedBookBack = ItemStack.of(enchantedBook.save(new CompoundTag()));
+        h.assertTrue(mending.equals(Components.get(enchantedBookBack, DataComponents.STORED_ENCHANTMENTS)),
+                "stored enchantments lost on reload: " + enchantedBookBack.getTag());
+        ItemStack bookBack = ItemStack.of(book.save(new CompoundTag()));
+        h.assertTrue(content.equals(Components.get(bookBack, DataComponents.WRITTEN_BOOK_CONTENT)),
+                "written book lost on reload: " + bookBack.getTag());
+
+        CommandSourceStack source = h.getLevel().getServer().createCommandSourceStack();
+        h.assertTrue(WrittenBookContent.resolveForItem(bookBack, source, null), "the book should resolve once");
+        WrittenBookContent resolved = Components.get(bookBack, DataComponents.WRITTEN_BOOK_CONTENT);
+        h.assertTrue(resolved != null && resolved.resolved(), "the book should be resolved: " + bookBack.getTag());
+        h.succeed();
+    }
+
+    private static ItemEnchantments enchantments(Enchantment enchantment, int level) {
+        ItemEnchantments.Mutable mutable = new ItemEnchantments.Mutable(ItemEnchantments.EMPTY);
+        mutable.set(BuiltInRegistries.ENCHANTMENT.wrapAsHolder(enchantment), level);
+        return mutable.toImmutable();
     }
 }

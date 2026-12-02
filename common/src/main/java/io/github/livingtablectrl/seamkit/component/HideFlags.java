@@ -9,11 +9,11 @@ import net.minecraft.world.item.ItemStack;
  * components. Only the given bit is ever changed.
  */
 final class HideFlags {
-    /** {@code ItemStack.TooltipPart.ENCHANTMENTS}; for enchantments (Task 7). */
+    /** {@code ItemStack.TooltipPart.ENCHANTMENTS}; {@code minecraft:enchantments}. */
     static final int ENCHANTMENTS = 1;
     /** {@code ItemStack.TooltipPart.UNBREAKABLE}. */
     static final int UNBREAKABLE = 4;
-    /** {@code ItemStack.TooltipPart.ADDITIONAL}; for stored enchantments and other extras (Task 7). */
+    /** {@code ItemStack.TooltipPart.ADDITIONAL}; {@code minecraft:stored_enchantments}, and other extra lines. */
     static final int ADDITIONAL = 32;
     /** {@code ItemStack.TooltipPart.DYE}. */
     static final int DYE = 64;

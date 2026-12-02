@@ -1,5 +1,6 @@
 package io.github.livingtablectrl.seamkit.component;
 
+import com.mojang.serialization.DataResult;
 import io.github.livingtablectrl.seamkit.SeamKit;
 import io.github.livingtablectrl.seamkit.component.vanilla.DyedItemColor;
 import io.github.livingtablectrl.seamkit.component.vanilla.ItemLore;
@@ -34,7 +35,17 @@ final class VanillaAccessors {
     private static final String MAP = "map";
     private static final String DAMAGE = "Damage";
     private static final String ENCHANTMENTS = "Enchantments";
-    private static final String ABSENT = "treating it as absent";
+    /** What happens to an unreadable name or lore: the reads, then what set and remove do to it. */
+    static final String UNREADABLE_TEXT = "treating it as absent; set replaces it and remove deletes it";
+    /** What happens to a non-compound display: set replaces it with a compound; remove leaves it. */
+    private static final String UNREADABLE_DISPLAY = "treating it as absent; set replaces it and remove leaves it";
+    /**
+     * What happens to a lore line or book page that is not valid JSON text: set replaces it, remove deletes it
+     * ({@code remove} of the lore or of the written book content drops the line or page with the rest), and writing
+     * the read value back saves the full text as JSON.
+     */
+    static final String TEXT_AS_PLAIN = "reading it as plain text; set replaces it, remove deletes it, and writing "
+            + "the read value back saves the full text as JSON";
 
     private VanillaAccessors() {}
 
@@ -53,10 +64,10 @@ final class VanillaAccessors {
                 }
                 Tag name = display.get(NAME);
                 if (!(name instanceof StringTag)) {
-                    warnUnreadable(id, "display.Name is not a string", ABSENT);
+                    warnUnreadable(id, "display.Name is not a string", UNREADABLE_TEXT);
                     return null;
                 }
-                return parseText(id, name.getAsString(), ABSENT);
+                return parseText(id, name.getAsString(), UNREADABLE_TEXT);
             }
 
             @Override
@@ -87,13 +98,13 @@ final class VanillaAccessors {
                 }
                 if (!(display.get(LORE) instanceof ListTag list)
                         || !list.isEmpty() && list.getElementType() != Tag.TAG_STRING) {
-                    warnUnreadable(id, "display.Lore is not a list of strings", ABSENT);
+                    warnUnreadable(id, "display.Lore is not a list of strings", UNREADABLE_TEXT);
                     return ItemLore.EMPTY;
                 }
                 List<Component> lines = new ArrayList<>(list.size());
                 for (int i = 0; i < list.size(); i++) {
                     String raw = list.getString(i);
-                    Component line = parseText(id, raw, "reading that line as plain text");
+                    Component line = parseText(id, raw, TEXT_AS_PLAIN);
                     lines.add(line != null ? line : Component.literal(raw));
                 }
                 return new ItemLore(lines);
@@ -288,33 +299,34 @@ final class VanillaAccessors {
         if (tag.get(DISPLAY) instanceof CompoundTag display) {
             return display;
         }
-        warnUnreadable(id, "display is not a compound", ABSENT);
+        warnUnreadable(id, "display is not a compound", UNREADABLE_DISPLAY);
         return null;
     }
 
     /**
-     * A JSON text component, or null (warned once per id) when it is malformed, empty or JSON null.
+     * A JSON text component, or null (warned once per id) when the string is not exactly one strict JSON value, or is
+     * empty or JSON null. Vanilla's {@code Component.Serializer.fromJson(String)} stops after the first value, so
+     * {@code 2 cups flour} would read as {@code 2} and a write-back would save the cut; here it is unreadable. The
+     * parse is {@link VanillaCodecs#parseText}, shared with the codecs.
      *
      * @param outcome what the caller does instead, for the warning
      */
     @Nullable
-    private static Component parseText(ResourceLocation id, String json, String outcome) {
-        try {
-            Component text = Component.Serializer.fromJson(json);
-            if (text == null) {
-                warnUnreadable(id, "empty or null JSON text", outcome);
-            }
-            return text;
-        } catch (RuntimeException e) {
-            warnUnreadable(id, "malformed JSON text: " + e.getMessage(), outcome);
-            return null;
-        }
+    static Component parseText(ResourceLocation id, String json, String outcome) {
+        DataResult<Component> text = VanillaCodecs.parseText(json);
+        text.error().ifPresent(error -> warnUnreadable(id, error.message(), outcome));
+        return text.result().orElse(null);
     }
 
-    private static void warnUnreadable(ResourceLocation id, String why, String outcome) {
+    /**
+     * Logs one WARN per component id about data that could not be read.
+     *
+     * @param outcome exactly what reads, set and remove do with that data, for example {@link #UNREADABLE_TEXT}
+     *     or "keeping them on this write"
+     */
+    static void warnUnreadable(ResourceLocation id, String why, String outcome) {
         if (ComponentRegistry.markDecodeWarned(id)) {
-            SeamKit.LOGGER.warn("Could not read vanilla data component {} ({}); {} and leaving the NBT unchanged",
-                    id, why, outcome);
+            SeamKit.LOGGER.warn("Could not read vanilla data component {} ({}); {}", id, why, outcome);
         }
     }
 

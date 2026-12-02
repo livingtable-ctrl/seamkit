@@ -37,6 +37,25 @@ final class ComponentRegistry {
         return DECODE_WARNED.add(id);
     }
 
+    /**
+     * Whether {@link #markDecodeWarned} was already called for this id. For tests that check a WARN was logged.
+     *
+     * @param id the component id
+     * @return true if the id's one WARN has been used
+     */
+    static boolean isDecodeWarned(ResourceLocation id) {
+        return DECODE_WARNED.contains(id);
+    }
+
+    /**
+     * Test-only: forgets the id's WARN, so a test can watch for the next one. Never called by the kit itself.
+     *
+     * @param id the component id
+     */
+    static void resetDecodeWarnedForTest(ResourceLocation id) {
+        DECODE_WARNED.remove(id);
+    }
+
     /** Returns true the first time it is called in this process. */
     static boolean markNonCompoundWarned() {
         return NON_COMPOUND_WARNED.compareAndSet(false, true);

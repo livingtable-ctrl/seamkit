@@ -34,22 +34,28 @@ public final class DataComponentType<T> {
     private volatile ResourceLocation id;
 
     private DataComponentType(Codec<T> codec, @Nullable StreamCodec<? super RegistryFriendlyByteBuf, T> streamCodec,
-            @Nullable VanillaAccessor<T> vanillaAccessor, boolean readOnly) {
+            boolean nameStreamErrors, @Nullable VanillaAccessor<T> vanillaAccessor, boolean readOnly) {
         this.codec = codec;
-        this.streamCodec = streamCodec != null
-                ? streamCodec.<RegistryFriendlyByteBuf>cast()
-                : namingErrors(ByteBufCodecs.fromCodecWithRegistries(codec));
+        if (streamCodec == null) {
+            this.streamCodec = namingErrors(ByteBufCodecs.fromCodecWithRegistries(codec));
+        } else {
+            StreamCodec<RegistryFriendlyByteBuf, T> given = streamCodec.<RegistryFriendlyByteBuf>cast();
+            this.streamCodec = nameStreamErrors ? namingErrors(given) : given;
+        }
         this.vanillaAccessor = vanillaAccessor;
         this.readOnly = readOnly;
     }
 
     /**
      * A vanilla component type ({@link DataComponents}): bound to its id at once, never put in the registry's type
-     * table, and read and written through the accessor at vanilla's own NBT location.
+     * table, and read and written through the accessor at vanilla's own NBT location. The stream codec is the value
+     * class's {@code STREAM_CODEC}, or null for the persistent codec carried as NBT; either way its encoder and
+     * decoder exceptions name the id.
      */
-    static <T> DataComponentType<T> vanilla(
-            ResourceLocation id, Codec<T> codec, VanillaAccessor<T> accessor, boolean readOnly) {
-        DataComponentType<T> type = new DataComponentType<>(codec, null, accessor, readOnly);
+    static <T> DataComponentType<T> vanilla(ResourceLocation id, Codec<T> codec,
+            @Nullable StreamCodec<? super RegistryFriendlyByteBuf, T> streamCodec, VanillaAccessor<T> accessor,
+            boolean readOnly) {
+        DataComponentType<T> type = new DataComponentType<>(codec, streamCodec, true, accessor, readOnly);
         type.bind(id);
         return type;
     }
@@ -98,11 +104,12 @@ public final class DataComponentType<T> {
 
     /**
      * The codec for sending a value over the network: the one given to
-     * {@link Builder#networkSynchronized}, else the persistent codec carried as NBT. The NBT form throws
-     * {@code EncoderException} or {@code DecoderException} with a message that starts with this type's id, or with
+     * {@link Builder#networkSynchronized}, else, for a {@link DataComponents} type whose value class has one, that
+     * class's {@code STREAM_CODEC} (as 1.21), else the persistent codec carried as NBT. Except for a codec given to
+     * {@link Builder#networkSynchronized}, which is returned as is, it throws {@code EncoderException} or
+     * {@code DecoderException} with a message that starts with this type's id, or with
      * {@code "unregistered data component"} for a type that was never registered; the original exception is the
-     * cause. Any other exception thrown by the persistent codec passes through unchanged, without the prefix. A codec
-     * given to {@link Builder#networkSynchronized} is returned as is.
+     * cause. Any other exception passes through unchanged, without the prefix.
      *
      * @return the stream codec
      */
@@ -239,7 +246,7 @@ public final class DataComponentType<T> {
             if (codec == null) {
                 throw new IllegalStateException("component type needs a persistent codec");
             }
-            return new DataComponentType<>(codec, streamCodec, null, false);
+            return new DataComponentType<>(codec, streamCodec, false, null, false);
         }
     }
 }

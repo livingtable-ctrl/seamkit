@@ -49,6 +49,12 @@ import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.Rarity;
 import net.minecraft.world.item.enchantment.Enchantments;
+import org.apache.logging.log4j.Level;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.Logger;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
+import org.apache.logging.log4j.core.config.Property;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -110,6 +116,30 @@ class DataComponentsSimpleTest {
         } finally {
             buf.release();
         }
+    }
+
+    /** Runs the action and returns the WARN-or-worse messages the kit's logger wrote meanwhile (R99). */
+    private static List<String> capturedWarnings(Runnable action) {
+        List<String> messages = new ArrayList<>();
+        AbstractAppender appender = new AbstractAppender("seamkit-test-capture", null, null, true,
+                Property.EMPTY_ARRAY) {
+            @Override
+            public void append(LogEvent event) {
+                if (event.getLevel().isMoreSpecificThan(Level.WARN)) {
+                    messages.add(event.getMessage().getFormattedMessage());
+                }
+            }
+        };
+        appender.start();
+        Logger logger = (Logger) LogManager.getLogger("seamkit");
+        logger.addAppender(appender);
+        try {
+            action.run();
+        } finally {
+            logger.removeAppender(appender);
+            appender.stop();
+        }
+        return messages;
     }
 
     private static String error(DataResult<?> result) {
@@ -357,7 +387,9 @@ class DataComponentsSimpleTest {
 
     @Test
     void corruptVanillaDataReadsAbsentAndKeepsTag() {
-        List<Tag> badNames = List.of(StringTag.valueOf("{not json"), StringTag.valueOf("null"), IntTag.valueOf(5));
+        // "2 cups flour" is a JSON number followed by more input: unreadable, never cut to "2".
+        List<Tag> badNames = List.of(StringTag.valueOf("{not json"), StringTag.valueOf("null"), IntTag.valueOf(5),
+                StringTag.valueOf("2 cups flour"));
         for (Tag bad : badNames) {
             ItemStack stack = new ItemStack(Items.STICK);
             CompoundTag display = new CompoundTag();
@@ -368,6 +400,39 @@ class DataComponentsSimpleTest {
             assertEquals(before, stack.getTag(), "a read must not change the tag");
         }
 
+        // F1: the WARN says what set and remove really do with the unreadable name.
+        ComponentRegistry.resetDecodeWarnedForTest(DataComponents.CUSTOM_NAME.id());
+        ItemStack warned = new ItemStack(Items.STICK);
+        CompoundTag warnedDisplay = new CompoundTag();
+        warnedDisplay.putString("Name", "2 cups flour");
+        warned.getOrCreateTag().put("display", warnedDisplay);
+        List<String> warnings = capturedWarnings(() -> Components.get(warned, DataComponents.CUSTOM_NAME));
+        assertEquals(1, warnings.size(), "one WARN: " + warnings);
+        assertTrue(warnings.get(0).contains("minecraft:custom_name")
+                && warnings.get(0).contains("followed by more input")
+                && warnings.get(0).endsWith("treating it as absent; set replaces it and remove deletes it"),
+                warnings.get(0));
+
+        // M1: the lore-line and non-compound display WARNs say what set and remove really do.
+        ComponentRegistry.resetDecodeWarnedForTest(DataComponents.LORE.id());
+        ItemStack badLine = new ItemStack(Items.STICK);
+        ListTag badLineLore = new ListTag();
+        badLineLore.add(StringTag.valueOf("{bad"));
+        CompoundTag badLineDisplay = new CompoundTag();
+        badLineDisplay.put("Lore", badLineLore);
+        badLine.getOrCreateTag().put("display", badLineDisplay);
+        List<String> lineWarnings = capturedWarnings(() -> Components.get(badLine, DataComponents.LORE));
+        assertEquals(1, lineWarnings.size(), "one WARN: " + lineWarnings);
+        assertTrue(lineWarnings.get(0).endsWith("reading it as plain text; set replaces it, remove deletes it, and "
+                + "writing the read value back saves the full text as JSON"), lineWarnings.get(0));
+        ComponentRegistry.resetDecodeWarnedForTest(DataComponents.CUSTOM_NAME.id());
+        ItemStack oddDisplay = new ItemStack(Items.STICK);
+        oddDisplay.getOrCreateTag().putString("display", "oops");
+        List<String> displayWarnings = capturedWarnings(() -> Components.get(oddDisplay, DataComponents.CUSTOM_NAME));
+        assertEquals(1, displayWarnings.size(), "one WARN: " + displayWarnings);
+        assertTrue(displayWarnings.get(0).contains("display is not a compound") && displayWarnings.get(0)
+                .endsWith("treating it as absent; set replaces it and remove leaves it"), displayWarnings.get(0));
+
         // R76: a bad lore line reads as its raw string in plain text; the other lines are kept.
         Component good = Component.literal("good");
         ListTag badJson = new ListTag();
@@ -375,9 +440,12 @@ class DataComponentsSimpleTest {
         ListTag jsonNull = new ListTag();
         jsonNull.add(json(good));
         jsonNull.add(StringTag.valueOf("null"));
-        List<Tag> badLines = List.of(badJson, jsonNull);
+        ListTag trailing = new ListTag();
+        trailing.add(StringTag.valueOf("2 cups flour"));
+        List<Tag> badLines = List.of(badJson, jsonNull, trailing);
         List<List<Component>> expectedLines = List.of(
-                List.of(Component.literal("{bad")), List.of(good, Component.literal("null")));
+                List.of(Component.literal("{bad")), List.of(good, Component.literal("null")),
+                List.of(Component.literal("2 cups flour")));
         for (int i = 0; i < badLines.size(); i++) {
             ItemStack stack = new ItemStack(Items.STICK);
             CompoundTag display = new CompoundTag();
@@ -878,6 +946,30 @@ class DataComponentsSimpleTest {
         error(DataComponents.DYED_COLOR.codec().parse(NbtOps.INSTANCE, badFlag));
         error(DataComponents.CUSTOM_NAME.codec().parse(NbtOps.INSTANCE, StringTag.valueOf("{bad")));
         error(DataComponents.CUSTOM_NAME.codec().parse(NbtOps.INSTANCE, StringTag.valueOf("null")));
+        // R97: trailing input after one JSON value is an error naming the text, never cut to "2".
+        String trailingName = error(DataComponents.CUSTOM_NAME.codec().parse(NbtOps.INSTANCE,
+                StringTag.valueOf("2 cups flour")));
+        assertTrue(trailingName.contains("followed by more input") && trailingName.contains("2 cups flour"),
+                trailingName);
+        String deep = "[".repeat(10000) + "\"x\"" + "]".repeat(10000);
+        String deepName = error(DataComponents.CUSTOM_NAME.codec().parse(NbtOps.INSTANCE, StringTag.valueOf(deep)));
+        assertTrue(deepName.contains("nested too deeply") && deepName.contains("(20003 characters)"), deepName);
+        assertTrue(deepName.length() < 400, "the message quotes at most 200 characters: " + deepName.length());
+        // M2: the cause's message is capped too, in both parsers (CUSTOM_NAME here, the value classes via LORE).
+        String hugeObject = "{\"a\":\"" + "x".repeat(32000) + "\"}";
+        String deepWord = "[".repeat(10000) + "x";
+        for (String input : List.of(hugeObject, deepWord)) {
+            String nameError = error(DataComponents.CUSTOM_NAME.codec().parse(NbtOps.INSTANCE,
+                    StringTag.valueOf(input)));
+            assertTrue(nameError.length() < 600, "name error is " + nameError.length() + " characters");
+            ListTag loreInput = new ListTag();
+            loreInput.add(StringTag.valueOf(input));
+            String loreError = error(ItemLore.CODEC.parse(NbtOps.INSTANCE, loreInput));
+            assertTrue(loreError.length() < 600, "lore error is " + loreError.length() + " characters");
+        }
+        ListTag trailingLore = new ListTag();
+        trailingLore.add(StringTag.valueOf("2 cups flour"));
+        assertTrue(error(ItemLore.CODEC.parse(NbtOps.INSTANCE, trailingLore)).contains("2 cups flour"));
         error(DataComponents.MAP_ID.codec().parse(NbtOps.INSTANCE, StringTag.valueOf("map_1")));
         error(DataComponents.UNBREAKABLE.codec().parse(NbtOps.INSTANCE, IntTag.valueOf(1)));
         CompoundTag badUnbreakable = new CompoundTag();

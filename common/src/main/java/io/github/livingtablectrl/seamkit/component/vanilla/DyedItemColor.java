@@ -6,8 +6,11 @@ import com.mojang.serialization.DataResult;
 import com.mojang.serialization.Decoder;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
+import io.github.livingtablectrl.seamkit.codec.ByteBufCodecs;
+import io.github.livingtablectrl.seamkit.codec.StreamCodec;
 import io.github.livingtablectrl.seamkit.component.Components;
 import io.github.livingtablectrl.seamkit.component.DataComponents;
+import io.netty.buffer.ByteBuf;
 import java.util.Optional;
 import net.minecraft.world.item.ItemStack;
 
@@ -43,6 +46,12 @@ public record DyedItemColor(int rgb, boolean showInTooltip) {
             return FULL_CODEC.decode(ops, input);
         }
     });
+
+    /** The colour as an int, then the tooltip flag, as 1.21. */
+    public static final StreamCodec<ByteBuf, DyedItemColor> STREAM_CODEC = StreamCodec.composite(
+            ByteBufCodecs.INT, DyedItemColor::rgb,
+            ByteBufCodecs.BOOL, DyedItemColor::showInTooltip,
+            DyedItemColor::new);
 
     /**
      * The stack's dye colour with full alpha, or the given default when it has none. Mirrors 1.21's

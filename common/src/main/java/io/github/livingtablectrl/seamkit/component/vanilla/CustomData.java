@@ -6,8 +6,11 @@ import com.mojang.serialization.DataResult;
 import com.mojang.serialization.Decoder;
 import com.mojang.serialization.DynamicOps;
 import com.mojang.serialization.Encoder;
+import io.github.livingtablectrl.seamkit.codec.ByteBufCodecs;
+import io.github.livingtablectrl.seamkit.codec.StreamCodec;
 import io.github.livingtablectrl.seamkit.component.Components;
 import io.github.livingtablectrl.seamkit.component.DataComponentType;
+import io.netty.buffer.ByteBuf;
 import java.util.function.Consumer;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.NbtUtils;
@@ -66,6 +69,13 @@ public final class CustomData {
             return CompoundTag.CODEC.decode(ops, input).map(pair -> pair.mapFirst(CustomData::of));
         }
     });
+
+    /**
+     * The data as a compound tag, as 1.21. Lists of ints stay lists. A string value or key over 65535 UTF-8 bytes
+     * throws {@code EncoderException} (see {@code ByteBufCodecs.COMPOUND_TAG}).
+     */
+    public static final StreamCodec<ByteBuf, CustomData> STREAM_CODEC =
+            ByteBufCodecs.COMPOUND_TAG.map(CustomData::new, data -> data.tag);
 
     private final CompoundTag tag;
 

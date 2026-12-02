@@ -2,6 +2,10 @@ package io.github.livingtablectrl.seamkit.component.vanilla;
 
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
+import io.github.livingtablectrl.seamkit.codec.ByteBufCodecs;
+import io.github.livingtablectrl.seamkit.codec.RegistryFriendlyByteBuf;
+import io.github.livingtablectrl.seamkit.codec.SeamCodecs;
+import io.github.livingtablectrl.seamkit.codec.StreamCodec;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.ChatFormatting;
@@ -29,6 +33,10 @@ public record ItemLore(List<Component> lines) {
     public static final Codec<ItemLore> CODEC = ValueCodecs.FLAT_TEXT.listOf()
             .flatXmap(ItemLore::checkSize, ItemLore::checkSize)
             .xmap(ItemLore::new, ItemLore::lines);
+
+    /** At most {@link #MAX_LINES} text components, as 1.21. */
+    public static final StreamCodec<RegistryFriendlyByteBuf, ItemLore> STREAM_CODEC =
+            SeamCodecs.COMPONENT.apply(ByteBufCodecs.list(MAX_LINES)).map(ItemLore::new, ItemLore::lines);
 
     private static final Style LORE_STYLE = Style.EMPTY.withColor(ChatFormatting.DARK_PURPLE).withItalic(true);
 
