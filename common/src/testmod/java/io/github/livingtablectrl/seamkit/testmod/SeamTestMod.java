@@ -5,6 +5,7 @@ import io.github.livingtablectrl.seamkit.component.Components;
 import io.github.livingtablectrl.seamkit.component.DataComponentType;
 import io.github.livingtablectrl.seamkit.network.HandlerThread;
 import io.github.livingtablectrl.seamkit.network.IPayloadContext;
+import io.github.livingtablectrl.seamkit.network.PacketDistributor;
 import io.github.livingtablectrl.seamkit.network.Payloads;
 import java.util.Map;
 import java.util.Objects;
@@ -12,6 +13,8 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.entity.player.Player;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.level.block.Block;
@@ -24,7 +27,13 @@ public final class SeamTestMod {
     public static final String MOD_ID = "seamkit_testmod";
     /** The test mod's all-optional payload namespace. */
     public static final String OPTIONAL_NAMESPACE = "seamkit_testopt";
-    private static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
+    /** The test mod's logger; {@link SeamTestModClient} writes the CI runtime lines with it. */
+    static final Logger LOGGER = LoggerFactory.getLogger(MOD_ID);
+
+    /** The nonce of the ping a client sends when it joins a world (CI's runtime jobs look for its pong). */
+    public static final String CI_NONCE = "ci";
+    /** The nonce of the pong a singleplayer server sends a player who joined (CI's runtime jobs look for it). */
+    public static final String JOIN_NONCE = "join";
 
     /** The registry path of the note test block, its block entity type and its item. */
     public static final String NOTE_BLOCK_PATH = "note_block_test";
@@ -60,11 +69,18 @@ public final class SeamTestMod {
         registerPayloads();
     }
 
-    /** The test payloads: ping, ping_net, pong and blob in this mod's namespace, and hint in an optional one. */
+    /**
+     * The test payloads: ping, ping_net, pong and blob in this mod's namespace, and hint in an optional one. The pong
+     * handler records the pong, then hands it to {@link SeamTestModClient#pongReceived}; clientbound handlers run
+     * only on a physical client, so that client-only class is loaded only there.
+     */
     private static void registerPayloads() {
         Payloads.registrar(MOD_ID, "1")
                 .playToServer(Ping.TYPE, Ping.STREAM_CODEC, (ping, context) -> answer(ping.nonce(), context))
-                .playToClient(Pong.TYPE, Pong.STREAM_CODEC, (pong, context) -> LAST_PONG.set(pong))
+                .playToClient(Pong.TYPE, Pong.STREAM_CODEC, (pong, context) -> {
+                    LAST_PONG.set(pong);
+                    SeamTestModClient.pongReceived(pong, context);
+                })
                 .playToClient(Blob.TYPE, Blob.STREAM_CODEC, (blob, context) -> {})
                 .executesOn(HandlerThread.NETWORK)
                 .playToServer(PingNet.TYPE, PingNet.STREAM_CODEC, (ping, context) -> answer(ping.nonce(), context));
@@ -80,6 +96,20 @@ public final class SeamTestMod {
         PING_PLAYERS.put(nonce, context.player());
         boolean onMain = context.player().getServer().isSameThread();
         context.reply(new Pong(nonce, onMain));
+    }
+
+    /**
+     * Called by each loader when a player has joined a server. On a server whose {@code isSingleplayer()} is true it
+     * sends the player a pong with nonce {@code join}, whose flag says whether this ran on the server's thread; on
+     * any other server it sends nothing.
+     *
+     * @param player the player who joined
+     */
+    public static void playerJoined(ServerPlayer player) {
+        MinecraftServer server = player.server;
+        if (server.isSingleplayer()) {
+            PacketDistributor.sendToPlayer(player, new Pong(JOIN_NONCE, server.isSameThread()));
+        }
     }
 
     public static ResourceLocation id(String path) {

@@ -10,6 +10,9 @@
         "main": [
             "io.github.livingtablectrl.seamkit.testmod.fabric.SeamTestModFabric"
         ],
+        "client": [
+            "io.github.livingtablectrl.seamkit.testmod.fabric.SeamTestModFabricClient"
+        ],
         "fabric-gametest": [
             "io.github.livingtablectrl.seamkit.testmod.SeamGameTests"
         ]

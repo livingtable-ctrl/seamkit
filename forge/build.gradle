@@ -137,3 +137,30 @@ jar {
             'Automatic-Module-Name': 'io.github.livingtablectrl.seamkit'
     ])
 }
+
+// The test mod as a production jar, for CI's runtime jobs (Task 12). Built only on request
+// (./gradlew :forge:testmodJar); no lifecycle task depends on it, it is not published, and root build.gradle leaves
+// both tasks out of verifyNoMixins (the test mod is never shipped).
+// testmodJar packs the testmod source set's output (the Forge and common test-mod classes and resources) with dev
+// names into build/testmod-devlibs; reobfTestmodJar, which finalizes it, remaps that jar to SRG names into
+// build/testmod-libs, configured as ModDevGradle's reobfJar is, without its mixin mappings (the test mod has no
+// mixins). ModDevGradle's obfuscation.reobfuscate(...) is not used: it also replaces the jar in the reobf publishing
+// variants, which would publish the test mod.
+def testmodJar = tasks.register('testmodJar', Jar) {
+    group = 'build'
+    description = 'Builds the test mod jar with dev names (reobfTestmodJar then remaps it to SRG names).'
+    from(sourceSets.testmod.output)
+    archiveBaseName = 'seamkit_testmod-forge'
+    destinationDirectory = layout.buildDirectory.dir('testmod-devlibs')
+    manifest.attributes(['Automatic-Module-Name': 'io.github.livingtablectrl.seamkit.testmod'])
+}
+def reobfTestmodJar = tasks.register('reobfTestmodJar', net.neoforged.moddevgradle.legacyforge.tasks.RemapJar) {
+    group = 'build'
+    description = 'Remaps the test mod jar to SRG names, into build/testmod-libs.'
+    input = testmodJar.flatMap { it.archiveFile }
+    archiveBaseName = 'seamkit_testmod-forge'
+    destinationDirectory = layout.buildDirectory.dir('testmod-libs')
+    libraries.from(sourceSets.testmod.compileClasspath)
+    obfuscation.configureNamedToSrgOperation(remapOperation)
+}
+testmodJar.configure { finalizedBy(reobfTestmodJar) }

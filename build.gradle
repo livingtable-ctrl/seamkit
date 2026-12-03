@@ -11,7 +11,10 @@ plugins {
 // it stays scanned even if a plugin update made its task something other than an archive task: a renamed or removed
 // task fails the build here. The scanner's ASM comes from the configuration below and runs in an isolated worker
 // class loader (see VerifyNoMixinsTask).
+// The one exception: the test-mod jar tasks (Task 12, in forge/ and fabric/build.gradle). The test mod is never
+// shipped, and its jars are built only on request for CI's runtime jobs; scanning them would make `build` build them.
 def shippedJarTasks = [forge: 'reobfJar', fabric: 'remapJar', common: 'reobfJar']
+def testmodJarTasks = ['testmodJar', 'reobfTestmodJar', 'remapTestmodJar'] as Set
 configure(shippedJarTasks.keySet().collect { project(":${it}") }) { module ->
     configurations {
         noMixinScanner {
@@ -26,7 +29,7 @@ configure(shippedJarTasks.keySet().collect { project(":${it}") }) { module ->
     def verifyNoMixins = tasks.register('verifyNoMixins', VerifyNoMixinsTask) {
         group = 'verification'
         description = 'Fails if any jar this module builds has a mixin, an access transformer or widener, or a coremod.'
-        jars.from(tasks.withType(AbstractArchiveTask))
+        jars.from(tasks.withType(AbstractArchiveTask).matching { !testmodJarTasks.contains(it.name) })
         jars.from(tasks.named(shippedJarTasks[module.name]))
         scannerClasspath.from(configurations.noMixinScanner)
         baseDirectory = layout.projectDirectory

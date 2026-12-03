@@ -23,12 +23,18 @@ Needs JDK 17.
 The two GameTest runs start a dedicated server with the `seamkit_testmod` test mod and fail the build if a
 required test fails.
 
+CI's runtime jobs (`runtime-forge`, `runtime-fabric`, `runtime-neoforge`) launch a real client on Forge, Fabric and
+NeoForge 1.20.1 with [`headlesshq/mc-runtime-test`](https://github.com/headlesshq/mc-runtime-test), with the kit
+and the test mod, and join a singleplayer world. They fail unless the game log shows
+`SEAMKIT_PINGPONG_OK nonce=ci serverMain=true clientMain=true` and the same line for `nonce=join`. They run only in
+CI; locally, `./gradlew :forge:testmodJar :fabric:remapTestmodJar` builds the test-mod jars they use.
+
 ## Release checklist
 
 - Manual: with Sinytra Connector and the Fabric build of Seam Kit installed next to Forge, the game must stop at
   startup with "seamkit-fabric is running under Sinytra Connector next to Forge; install only the Forge build of
   Seam Kit (seamkit-forge)." There is no automated test for this.
-- Manual, until Tasks 12 and 18 automate it, on both loaders (run it on Forge, then on Fabric): build the test mod
+- Manual, until Task 18 automates it, on both loaders (run it on Forge, then on Fabric): build the test mod
   twice, the second time with one extra payload registered in `SeamTestMod`. A client with one build joining a
   server of the same loader with the other must be disconnected with "Seam Kit channel 'seamkit_testmod'
   version mismatch: server <version>, client <version>. Install matching mod versions.", naming both channel

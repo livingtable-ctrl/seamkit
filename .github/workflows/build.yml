@@ -67,10 +67,14 @@ jobs:
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
       - run: ./gradlew :fabric:runCoexistenceGametest --console=plain
 
-  # Boots the Forge jar on NeoForge 1.20.1 (47.1.x). HeadlessMC lists 1.20.1 NeoForge as limited support, and
-  # the harness mod for 1.20.1 only exists as a Forge build, hence mc-runtime-test: lexforge.
-  neoforge-boot:
+  # Runtime jobs: a real 1.20.1 client, launched by headlesshq/mc-runtime-test, joins a new singleplayer world with
+  # the kit and the test mod. On joining, the client pings the integrated server and the server sends a join pong; the
+  # test mod's client logs a SEAMKIT_PINGPONG_OK line per pong, or SEAMKIT_PINGPONG_BAD when the pong's player is not
+  # the local player. The job passes on the action's exit code and the log check (.github/scripts/check-runtime-log.sh).
+  # The game directory is run/; its log is run/logs/latest.log.
+  runtime-forge:
     runs-on: ubuntu-latest
+    timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -78,17 +82,125 @@ jobs:
           distribution: temurin
           java-version: 17
       - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
-      - run: ./gradlew :forge:jar --console=plain
-      - name: Stage the Forge jar
+      - run: ./gradlew :forge:jar :forge:testmodJar --console=plain
+      - name: Stage the kit and test-mod jars
         run: |
-          mkdir -p run/mods
-          cp forge/build/libs/seamkit-forge-1.20.1-*[0-9].jar run/mods/
-          ls run/mods
+          set -euo pipefail
+          version=$(sed -n 's/^version=//p' gradle.properties | tr -d '\r')
+          kit_jar=seamkit-forge-1.20.1-${version}.jar
+          testmod_jar=seamkit_testmod-forge-${version}.jar
+          rm -rf run/mods && mkdir -p run/mods
+          cp "forge/build/libs/${kit_jar}" run/mods/
+          cp "forge/build/testmod-libs/${testmod_jar}" run/mods/
+          ls -l run/mods
+          actual=$(ls -A run/mods | LC_ALL=C sort)
+          expected=$(printf '%s\n' "${kit_jar}" "${testmod_jar}" | LC_ALL=C sort)
+          if [ "${actual}" != "${expected}" ]; then
+            echo "run/mods must hold exactly ${kit_jar} and ${testmod_jar}"
+            exit 1
+          fi
+      - uses: headlesshq/mc-runtime-test@dfc8a2a0145f723b01abda5e1cf59eaba516d128 # 5.0.0
+        with:
+          mc: 1.20.1
+          modloader: forge
+          mc-runtime-test: lexforge
+          # Pinned: `latest` resolves to a stale 1.20.1 release, and 1.20.1-5.0.1 holds two jars per loader.
+          mc-runtime-test-version: 5.0.0
+          java: 17
+          # The harness mod would run every registered GameTest on the integrated server with a real player
+          # present; the GameTests are written for the dedicated GameTest server and run in the gametest-* and
+          # coexistence-* jobs, so they are off here.
+          headlessmc-command: '--jvm "-Djava.awt.headless=true -DMcRuntimeGameTest=false"'
+      - name: Check the game log
+        if: ${{ !cancelled() }}
+        run: bash .github/scripts/check-runtime-log.sh run/logs/latest.log
+
+  runtime-fabric:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - run: ./gradlew :fabric:remapJar :fabric:remapTestmodJar --console=plain
+      - name: Stage the kit and test-mod jars
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version=//p' gradle.properties | tr -d '\r')
+          kit_jar=seamkit-fabric-1.20.1-${version}.jar
+          testmod_jar=seamkit_testmod-fabric-${version}.jar
+          rm -rf run/mods && mkdir -p run/mods
+          cp "fabric/build/libs/${kit_jar}" run/mods/
+          cp "fabric/build/testmod-libs/${testmod_jar}" run/mods/
+          ls -l run/mods
+          actual=$(ls -A run/mods | LC_ALL=C sort)
+          expected=$(printf '%s\n' "${kit_jar}" "${testmod_jar}" | LC_ALL=C sort)
+          if [ "${actual}" != "${expected}" ]; then
+            echo "run/mods must hold exactly ${kit_jar} and ${testmod_jar}"
+            exit 1
+          fi
+      - uses: headlesshq/mc-runtime-test@dfc8a2a0145f723b01abda5e1cf59eaba516d128 # 5.0.0
+        with:
+          mc: 1.20.1
+          modloader: fabric
+          mc-runtime-test: fabric
+          # Pinned: `latest` resolves to a stale 1.20.1 release, and 1.20.1-5.0.1 holds two jars per loader.
+          mc-runtime-test-version: 5.0.0
+          java: 17
+          # The action downloads fabric-api-0.92.6+1.20.1.jar into run/mods.
+          fabric-api: 0.92.6
+          # The harness mod would run every registered GameTest on the integrated server with a real player
+          # present; the GameTests are written for the dedicated GameTest server and run in the gametest-* and
+          # coexistence-* jobs, so they are off here.
+          headlessmc-command: '--jvm "-Djava.awt.headless=true -DMcRuntimeGameTest=false"'
+      - name: Check the game log
+        if: ${{ !cancelled() }}
+        run: bash .github/scripts/check-runtime-log.sh run/logs/latest.log
+
+  # The Forge-built kit and test-mod jars on NeoForge 1.20.1 (47.1.x). HeadlessMC lists 1.20.1 NeoForge as limited
+  # support, and the harness mod for 1.20.1 only exists as a Forge build, hence mc-runtime-test: lexforge.
+  runtime-neoforge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - uses: gradle/actions/setup-gradle@8da46b539cd8fe6ab27ca75128919a18d757604c # v6.4.1
+      - run: ./gradlew :forge:jar :forge:testmodJar --console=plain
+      - name: Stage the kit and test-mod jars
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version=//p' gradle.properties | tr -d '\r')
+          kit_jar=seamkit-forge-1.20.1-${version}.jar
+          testmod_jar=seamkit_testmod-forge-${version}.jar
+          rm -rf run/mods && mkdir -p run/mods
+          cp "forge/build/libs/${kit_jar}" run/mods/
+          cp "forge/build/testmod-libs/${testmod_jar}" run/mods/
+          ls -l run/mods
+          actual=$(ls -A run/mods | LC_ALL=C sort)
+          expected=$(printf '%s\n' "${kit_jar}" "${testmod_jar}" | LC_ALL=C sort)
+          if [ "${actual}" != "${expected}" ]; then
+            echo "run/mods must hold exactly ${kit_jar} and ${testmod_jar}"
+            exit 1
+          fi
       - uses: headlesshq/mc-runtime-test@dfc8a2a0145f723b01abda5e1cf59eaba516d128 # 5.0.0
         with:
           mc: 1.20.1
           modloader: neoforge
           mc-runtime-test: lexforge
+          # Pinned: `latest` resolves to a stale 1.20.1 release, and 1.20.1-5.0.1 holds two jars per loader.
+          mc-runtime-test-version: 5.0.0
           java: 17
-          # The kit jar registers no GameTests, so no min-tests property here.
-          # Task 12 adds the testmod jar and that guard.
+          # The harness mod would run every registered GameTest on the integrated server with a real player
+          # present; the GameTests are written for the dedicated GameTest server and run in the gametest-* and
+          # coexistence-* jobs, so they are off here.
+          headlessmc-command: '--jvm "-Djava.awt.headless=true -DMcRuntimeGameTest=false"'
+      - name: Check the game log
+        if: ${{ !cancelled() }}
+        run: bash .github/scripts/check-runtime-log.sh run/logs/latest.log

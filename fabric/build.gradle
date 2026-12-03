@@ -123,3 +123,25 @@ jar {
             'Automatic-Module-Name': 'io.github.livingtablectrl.seamkit.fabric'
     ])
 }
+
+// The test mod as a production jar, for CI's runtime jobs (Task 12). Built only on request
+// (./gradlew :fabric:remapTestmodJar); no lifecycle task depends on it, it is not published, and root build.gradle
+// leaves both tasks out of verifyNoMixins (the test mod is never shipped).
+// testmodJar packs the testmod source set's output (the Fabric and common test-mod classes and resources) with dev
+// names into build/testmod-devlibs; remapTestmodJar remaps that jar to intermediary names into build/testmod-libs
+// with Loom's RemapJarTask, as remapJar does for the kit jar.
+def testmodJar = tasks.register('testmodJar', Jar) {
+    group = 'build'
+    description = 'Builds the test mod jar with dev names (remapTestmodJar remaps it to intermediary names).'
+    from(sourceSets.testmod.output)
+    archiveBaseName = 'seamkit_testmod-fabric'
+    destinationDirectory = layout.buildDirectory.dir('testmod-devlibs')
+}
+tasks.register('remapTestmodJar', net.fabricmc.loom.task.RemapJarTask) {
+    group = 'build'
+    description = 'Remaps the test mod jar to intermediary names, into build/testmod-libs.'
+    inputFile = testmodJar.flatMap { it.archiveFile }
+    archiveBaseName = 'seamkit_testmod-fabric'
+    destinationDirectory = layout.buildDirectory.dir('testmod-libs')
+    classpath.from(sourceSets.testmod.compileClasspath)
+}
