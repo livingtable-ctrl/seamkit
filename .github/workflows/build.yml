@@ -20,6 +20,7 @@ jobs:
       # The build helpers' own tests (GameTestSourceTest); `build` does not run buildSrc tests.
       - run: ./gradlew -p buildSrc test --console=plain
       - run: ./gradlew build --console=plain
+      - run: ./gradlew -p buildSrc test -Pseamkit.requireRealJars --console=plain
 
   gametest-forge:
     runs-on: ubuntu-latest

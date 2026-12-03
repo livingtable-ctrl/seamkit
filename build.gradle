@@ -1,4 +1,38 @@
+import seamkit.build.VerifyNoMixinsTask
+
 plugins {
     id 'fabric-loom' apply(false)
     id 'net.neoforged.moddev.legacyforge' apply(false)
+}
+
+// verifyNoMixins (CLAUDE.md, "No-mixin check"): every jar :forge, :fabric and :common build is scanned for mixins,
+// access transformers and wideners, and coremods, and `check` (so `build` too) fails on any. All archive tasks count
+// (the dev, sources and javadoc jars, and any added later), and each module's shipped jar is also named outright, so
+// it stays scanned even if a plugin update made its task something other than an archive task: a renamed or removed
+// task fails the build here. The scanner's ASM comes from the configuration below and runs in an isolated worker
+// class loader (see VerifyNoMixinsTask).
+def shippedJarTasks = [forge: 'reobfJar', fabric: 'remapJar', common: 'reobfJar']
+configure(shippedJarTasks.keySet().collect { project(":${it}") }) { module ->
+    configurations {
+        noMixinScanner {
+            canBeConsumed = false
+            canBeResolved = true
+            description = 'The ASM that verifyNoMixins scans with.'
+        }
+    }
+    dependencies {
+        noMixinScanner VerifyNoMixinsTask.asmNotation()
+    }
+    def verifyNoMixins = tasks.register('verifyNoMixins', VerifyNoMixinsTask) {
+        group = 'verification'
+        description = 'Fails if any jar this module builds has a mixin, an access transformer or widener, or a coremod.'
+        jars.from(tasks.withType(AbstractArchiveTask))
+        jars.from(tasks.named(shippedJarTasks[module.name]))
+        scannerClasspath.from(configurations.noMixinScanner)
+        baseDirectory = layout.projectDirectory
+        report = layout.buildDirectory.file('reports/verifyNoMixins.txt')
+    }
+    plugins.withId('java') {
+        tasks.named('check') { dependsOn verifyNoMixins }
+    }
 }
