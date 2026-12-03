@@ -17,12 +17,46 @@ def pinned = { String key ->
     return value
 }
 
+// ASM for verifyNoMixins (VerifyNoMixinsTask, NoMixinScanner). Compile-only on purpose: everything on buildSrc's
+// runtime classpath sits in a parent class loader of every build script and plugin, so an ASM there would shadow the
+// ASM that Fabric Loom ships. The scan runs in a Gradle worker with an isolated class loader instead, which gets this
+// same ASM from the root build.gradle (VerifyNoMixinsTask.asmNotation(), read from scanner.properties below).
+// 9.7.1 is the ASM the build's plugins already resolve (./gradlew buildEnvironment); it reads Java 17 class files.
+def asmVersion = '9.7.1'
+
 // The build helpers (seamkit.build) have their own unit tests: ./gradlew -p buildSrc test
 dependencies {
+    compileOnly "org.ow2.asm:asm:${asmVersion}"
+    testImplementation "org.ow2.asm:asm:${asmVersion}"
     testImplementation "org.junit.jupiter:junit-jupiter:${pinned('junit_version')}"
     testRuntimeOnly "org.junit.platform:junit-platform-launcher:${pinned('junit_platform_version')}"
 }
 
+tasks.named('processResources', ProcessResources) {
+    inputs.property('asmVersion', asmVersion)
+    filesMatching('seamkit/build/scanner.properties') {
+        expand(asmVersion: asmVersion)
+    }
+}
+
 tasks.named('test', Test) {
     useJUnitPlatform()
+    // realJarCopiesWithPlantedFaultsFail plants faults into copies of the jars the modules built. Build them
+    // first (./gradlew build). Without them that one test is skipped, never passed, unless -Pseamkit.requireRealJars
+    // is given (meant for CI, after its build): then missing jars fail it.
+    def realJarDirs = ['forge/build/libs', 'forge/build/devlibs', 'fabric/build/libs', 'fabric/build/devlibs',
+            'common/build/libs', 'common/build/devlibs']
+            .collect { file("../${it}") }
+    systemProperty 'seamkit.realJarDirs', realJarDirs.collect { it.absolutePath }.join(File.pathSeparator)
+    systemProperty 'seamkit.requireRealJars', providers.gradleProperty('seamkit.requireRealJars')
+            .map { it != 'false' }.getOrElse(false)
+    // With requireRealJars the same test also reads each module's verifyNoMixins report: it exists only if `build`
+    // ran verifyNoMixins, so a broken wiring into `check` fails CI.
+    def verifyReports = ['forge', 'fabric', 'common'].collect { file("../${it}/build/reports/verifyNoMixins.txt") }
+    systemProperty 'seamkit.verifyReports', verifyReports.collect { it.absolutePath }.join(File.pathSeparator)
+    // The jars and reports are inputs, so building them (or a changed one) reruns the tests instead of leaving them
+    // up to date.
+    inputs.files(realJarDirs.collect { dir -> fileTree(dir) { include '*.jar' } })
+            .withPropertyName('realJars').withPathSensitivity(PathSensitivity.RELATIVE)
+    inputs.files(verifyReports).withPropertyName('verifyReports').withPathSensitivity(PathSensitivity.RELATIVE)
 }
