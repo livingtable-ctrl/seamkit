@@ -72,4 +72,12 @@ public interface SeamPlatform {
      *     (the registry is frozen, or its registry event has passed), in which case nothing was done
      */
     boolean registerLootFunctionType(ResourceLocation id, LootItemFunctionType type);
+
+    /**
+     * The loader's network backend. Internal: it backs {@code Payloads} and {@code PacketDistributor}; not a stable
+     * API for other mods. Getting it creates nothing: no channel, listener or log line.
+     *
+     * @return the backend
+     */
+    NetworkBackend network();
 }

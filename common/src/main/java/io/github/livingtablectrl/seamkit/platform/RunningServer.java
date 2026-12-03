@@ -36,6 +36,16 @@ public final class RunningServer {
     }
 
     /**
+     * The running server. Internal: it backs {@code PacketDistributor.sendToAllPlayers}; not a stable API for other
+     * mods.
+     *
+     * @return the server recorded by {@link #set} and not yet cleared, or empty when none runs
+     */
+    public static Optional<MinecraftServer> current() {
+        return Optional.ofNullable(SERVER.get());
+    }
+
+    /**
      * The server's registry access if a server runs; otherwise, on a physical client, the connection's.
      *
      * @param physicalClient whether this is a physical client

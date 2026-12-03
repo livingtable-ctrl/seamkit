@@ -1,5 +1,6 @@
 package io.github.livingtablectrl.seamkit.testmod;
 
+import com.mojang.authlib.GameProfile;
 import io.github.livingtablectrl.seamkit.compat.Ids;
 import io.github.livingtablectrl.seamkit.component.Components;
 import io.github.livingtablectrl.seamkit.component.CopyComponentsFunction;
@@ -11,10 +12,14 @@ import io.github.livingtablectrl.seamkit.component.vanilla.ItemContainerContents
 import io.github.livingtablectrl.seamkit.component.vanilla.ItemEnchantments;
 import io.github.livingtablectrl.seamkit.component.vanilla.ItemLore;
 import io.github.livingtablectrl.seamkit.component.vanilla.WrittenBookContent;
+import io.github.livingtablectrl.seamkit.network.PayloadRecipients;
 import io.github.livingtablectrl.seamkit.platform.Services;
+import io.netty.channel.embedded.EmbeddedChannel;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
+import java.util.UUID;
+import javax.annotation.Nullable;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
@@ -22,8 +27,14 @@ import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.GameTest;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.network.Connection;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
+import net.minecraft.server.level.ServerLevel;
+import net.minecraft.server.level.ServerPlayer;
+import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.item.ItemEntity;
@@ -36,6 +47,8 @@ import net.minecraft.world.item.Items;
 import net.minecraft.world.item.context.BlockPlaceContext;
 import net.minecraft.world.item.enchantment.Enchantment;
 import net.minecraft.world.item.enchantment.Enchantments;
+import net.minecraft.world.level.ChunkPos;
+import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunctionType;
@@ -301,6 +314,92 @@ public class SeamGameTests {
         h.succeed();
     }
 
+    // R128: PayloadRecipients picks players by vanilla's rules. Mock players stand at known points (results are
+    // filtered to them, because other tests share the level), and one is moved to the nether. trackingEntity is not
+    // covered here: it asks the loader's network backend, which Tasks 10 and 11 add, together with its test.
+    @GameTest(template = "empty")
+    public static void distributorResolvesRecipients(GameTestHelper h) {
+        ServerLevel level = h.getLevel();
+        MinecraftServer server = level.getServer();
+        ServerLevel nether = server.getLevel(Level.NETHER);
+        h.assertTrue(nether != null, "the GameTest server should have a nether");
+        Vec3 point = h.absoluteVec(new Vec3(0.5D, 1.0D, 0.5D));
+        double x = point.x;
+        double y = point.y;
+        double z = point.z;
+        List<MockPlayer> mocks = new ArrayList<>();
+        try {
+            ServerPlayer close = joinMockPlayer(level, "seam-mock-near", mocks);
+            ServerPlayer far = joinMockPlayer(level, "seam-mock-far", mocks);
+            ServerPlayer away = joinMockPlayer(level, "seam-mock-away", mocks);
+            List<ServerPlayer> joined = List.of(close, far, away);
+            h.assertTrue(close.serverLevel() == level && far.serverLevel() == level && away.serverLevel() == level,
+                    "the mock players should join the test's level");
+            placeMockPlayer(close, point.add(1.0D, 0.0D, 0.0D));
+            placeMockPlayer(far, point.add(2.0D, 0.0D, 0.0D));
+            // At the point's own coordinates, so any radius would include it if the level were ignored.
+            // Entering the nether earns the mock a vanilla advancement (one INFO line), and on Forge it generates
+            // nether region files around the origin of the throwaway GameTest world; both are harmless there.
+            away.teleportTo(nether, x, y, z, 0.0F, 0.0F);
+            h.assertTrue(away.serverLevel() == nether, "the third mock should be in the nether");
+
+            h.assertTrue(mocksIn(PayloadRecipients.near(level, null, x, y, z, 1.5D), joined).equals(Set.of(close)),
+                    "within 1.5 blocks: only the closer mock");
+            h.assertTrue(mocksIn(PayloadRecipients.near(level, null, x, y, z, 2.0D), joined).equals(Set.of(close)),
+                    "a mock exactly at the radius is left out");
+            h.assertTrue(mocksIn(PayloadRecipients.near(level, null, x, y, z, 2.5D), joined)
+                    .equals(Set.of(close, far)), "within 2.5 blocks: both overworld mocks, not the nether one");
+            h.assertTrue(mocksIn(PayloadRecipients.near(level, close, x, y, z, 2.5D), joined).equals(Set.of(far)),
+                    "the excluded mock is left out");
+            // Offsets on z and y: the closer mock is 1.5 blocks along z from (x + 1, y, z + 1.5), and the farther one
+            // is 2 blocks along y from (x + 2, y + 2, z).
+            h.assertTrue(mocksIn(PayloadRecipients.near(level, null, x + 1.0D, y, z + 1.5D, 1.5D), joined).isEmpty(),
+                    "a mock exactly at the radius along z is left out");
+            h.assertTrue(mocksIn(PayloadRecipients.near(level, null, x + 1.0D, y, z + 1.5D, 1.6D), joined)
+                    .equals(Set.of(close)), "within 1.6 blocks of a point offset on z: only the closer mock");
+            h.assertTrue(mocksIn(PayloadRecipients.near(level, null, x + 2.0D, y + 2.0D, z, 2.0D), joined).isEmpty(),
+                    "a mock exactly at the radius along y is left out");
+            h.assertTrue(mocksIn(PayloadRecipients.near(level, null, x + 2.0D, y + 2.0D, z, 2.1D), joined)
+                    .equals(Set.of(far)), "within 2.1 blocks of a point offset on y: only the farther mock");
+
+            h.assertTrue(mocksIn(PayloadRecipients.inDimension(level), joined).equals(Set.of(close, far)),
+                    "the overworld holds the two overworld mocks");
+            h.assertTrue(mocksIn(PayloadRecipients.inDimension(nether), joined).equals(Set.of(away)),
+                    "the nether holds the nether mock");
+            // joinMockPlayer, like makeMockServerPlayerInLevel, goes through PlayerList#placeNewPlayer, so every mock
+            // is on the player list, whatever its level.
+            h.assertTrue(mocksIn(PayloadRecipients.all(server), joined).equals(Set.of(close, far, away)),
+                    "the player list holds all three mocks");
+
+            ChunkPos closeChunk = new ChunkPos(close.blockPosition());
+            ChunkPos farChunk = new ChunkPos(far.blockPosition());
+            h.assertTrue(mocksIn(PayloadRecipients.trackingChunk(level, closeChunk), joined).equals(Set.of(close, far)),
+                    "both overworld mocks track the closer mock's chunk");
+            // The chunk map clamps the view distance to 2..32; a chunk that many plus 2 chunks east of both mocks is
+            // out of range for both.
+            int reach = Mth.clamp(server.getPlayerList().getViewDistance(), 2, 32) + 2;
+            ChunkPos outOfRange = new ChunkPos(Math.max(closeChunk.x, farChunk.x) + reach, closeChunk.z);
+            h.assertTrue(mocksIn(PayloadRecipients.trackingChunk(level, outOfRange), joined).isEmpty(),
+                    "no mock tracks a chunk " + reach + " chunks away (view distance "
+                            + server.getPlayerList().getViewDistance() + ")");
+        } catch (RuntimeException | Error e) {
+            RuntimeException cleanup = removeMockPlayers(mocks);
+            if (cleanup != null) {
+                e.addSuppressed(cleanup);
+            }
+            throw e;
+        }
+        RuntimeException cleanup = removeMockPlayers(mocks);
+        if (cleanup != null) {
+            throw cleanup;
+        }
+        List<ServerPlayer> removed = mocks.stream().map(MockPlayer::player).toList();
+        h.assertTrue(mocksIn(PayloadRecipients.all(server), removed).isEmpty()
+                        && mocksIn(level.players(), removed).isEmpty() && mocksIn(nether.players(), removed).isEmpty(),
+                "the mock players should be gone");
+        h.succeed();
+    }
+
     /** Places the note block the way a player does, so {@code setPlacedBy} runs with the stack. */
     private static void placeNoteBlock(GameTestHelper h, BlockPos pos, ItemStack stack) {
         BlockPos abs = h.absolutePos(pos);
@@ -323,6 +422,82 @@ public class SeamGameTests {
         drops.forEach(ItemEntity::discard);
         h.assertTrue(drop.is(SeamTestMod.NOTE_BLOCK_ITEM.get()), "unexpected drop " + drop);
         return drop;
+    }
+
+    /** A mock player and the in-memory channel its connection is attached to. */
+    private record MockPlayer(ServerPlayer player, EmbeddedChannel channel) {}
+
+    /**
+     * Joins a mock player to the server and the overworld (where GameTests run). It is added to {@code mocks} before
+     * it joins, so a failure part-way through still gets it cleaned up by {@link #removeMockPlayers}.
+     *
+     * <p>This does what {@code GameTestHelper#makeMockServerPlayerInLevel} does on 1.20.1, which cannot be used here:
+     * it hands {@code PlayerList#placeNewPlayer} a connection with no netty channel, and Forge 47's patched
+     * {@code placeNewPlayer} reads that channel ({@code NetworkHooks.sendMCRegistryPackets}) and throws a
+     * {@code NullPointerException}. Here the connection is the handler of an {@link EmbeddedChannel}, which gives it a
+     * channel on both loaders; packets sent to the mock stay in that in-memory channel, unread.
+     */
+    private static ServerPlayer joinMockPlayer(ServerLevel level, String name, List<MockPlayer> mocks) {
+        MinecraftServer server = level.getServer();
+        ServerPlayer player = new ServerPlayer(server, level, new GameProfile(UUID.randomUUID(), name));
+        Connection connection = new Connection(PacketFlow.SERVERBOUND);
+        // Registering the handler activates the channel, which hands the connection its channel.
+        EmbeddedChannel channel = new EmbeddedChannel(connection);
+        mocks.add(new MockPlayer(player, channel));
+        server.getPlayerList().placeNewPlayer(connection, player);
+        return player;
+    }
+
+    /**
+     * Disconnects every mock still on the player list the way a real disconnect does
+     * ({@code ServerGamePacketListenerImpl#onDisconnect}: the loaders' logged-out events, then removal from the player
+     * list and the level), then closes each mock's channel. A failure on one mock does not stop the others.
+     *
+     * @return the first failure, with any later ones suppressed in it, or null
+     */
+    @Nullable
+    private static RuntimeException removeMockPlayers(List<MockPlayer> mocks) {
+        RuntimeException failure = null;
+        for (MockPlayer mock : mocks) {
+            ServerPlayer player = mock.player();
+            try {
+                if (player.server.getPlayerList().getPlayer(player.getUUID()) != null) {
+                    player.connection.onDisconnect(Component.literal("Seam Kit test mock removed"));
+                }
+            } catch (RuntimeException e) {
+                failure = addFailure(failure, e);
+            }
+            try {
+                mock.channel().finishAndReleaseAll();
+            } catch (RuntimeException e) {
+                failure = addFailure(failure, e);
+            }
+        }
+        return failure;
+    }
+
+    private static RuntimeException addFailure(@Nullable RuntimeException first, RuntimeException next) {
+        if (first == null) {
+            return next;
+        }
+        first.addSuppressed(next);
+        return first;
+    }
+
+    /** Moves a mock player and updates its chunk tracking at once, as a real player's move packet would. */
+    private static void placeMockPlayer(ServerPlayer player, Vec3 pos) {
+        player.moveTo(pos.x, pos.y, pos.z);
+        player.serverLevel().getChunkSource().move(player);
+    }
+
+    /** The mock players among a list of recipients, failing on duplicates. */
+    private static Set<ServerPlayer> mocksIn(List<ServerPlayer> players, List<ServerPlayer> mocks) {
+        List<ServerPlayer> found = players.stream().filter(mocks::contains).toList();
+        Set<ServerPlayer> unique = Set.copyOf(found);
+        if (unique.size() != found.size()) {
+            throw new IllegalStateException("a player appears twice in " + players);
+        }
+        return unique;
     }
 
     private static ItemEnchantments enchantments(Enchantment enchantment, int level) {

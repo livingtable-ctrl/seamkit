@@ -1,7 +1,9 @@
 package io.github.livingtablectrl.seamkit.fabric;
 
+import io.github.livingtablectrl.seamkit.platform.NetworkBackend;
 import io.github.livingtablectrl.seamkit.platform.RunningServer;
 import io.github.livingtablectrl.seamkit.platform.SeamPlatform;
+import io.github.livingtablectrl.seamkit.platform.UnavailableNetworkBackend;
 import java.util.Optional;
 import javax.annotation.Nullable;
 import net.fabricmc.api.EnvType;
@@ -32,6 +34,12 @@ public final class FabricSeamPlatform implements SeamPlatform {
     @Override
     public Optional<RegistryAccess> currentRegistryAccess() {
         return RunningServer.registryAccess(isPhysicalClient());
+    }
+
+    /** Not written yet for this loader: {@link UnavailableNetworkBackend} until its real backend replaces it. */
+    @Override
+    public NetworkBackend network() {
+        return UnavailableNetworkBackend.INSTANCE;
     }
 
     @Override
