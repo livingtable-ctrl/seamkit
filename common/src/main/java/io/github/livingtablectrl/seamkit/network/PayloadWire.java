@@ -13,9 +13,12 @@ import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.resources.ResourceLocation;
 
 /**
- * The bytes of one packet on a namespace channel: one unsigned byte, the payload's index in the namespace's
- * registrations sorted by id, followed by the payload's codec bytes. Internal: shared by the loader backends; not a
- * stable API for other mods.
+ * The bytes of Seam Kit packets. Internal: shared by the loader backends; not a stable API for other mods.
+ *
+ * <p>A payload's body is its codec bytes alone ({@link #encodeBody}, {@link #decodeBody}); the Fabric backend sends
+ * each payload on its own id with the body as the packet's data. The Forge backend sends every payload of a
+ * namespace on one channel, so its packets are framed ({@link #encode}, {@link #decode}): one unsigned byte, the
+ * payload's index in the namespace's registrations sorted by id, followed by the body.
  */
 public final class PayloadWire {
     /** The bytes the index adds in front of the codec bytes. */
@@ -60,8 +63,46 @@ public final class PayloadWire {
         }
         ByteBuf buf = Unpooled.buffer();
         buf.writeByte(index);
-        encodeBody(registration, payload, new RegistryFriendlyByteBuf(buf, access));
+        writeBody(registration, payload, new RegistryFriendlyByteBuf(buf, access));
         return buf;
+    }
+
+    /**
+     * Encodes a payload's body into a fresh heap buffer: the registration's codec bytes alone, with no index. An
+     * exception from the codec reaches the caller unchanged.
+     *
+     * @param registration the payload's registration
+     * @param payload the payload; its class must be the one the registration's codec takes
+     * @param access the registries the codec may use
+     * @return the buffer, its reader index at 0; empty when the codec writes nothing
+     * @throws ClassCastException if the payload is not of the codec's type
+     */
+    public static ByteBuf encodeBody(PayloadRegistration<?> registration, CustomPacketPayload payload,
+            RegistryAccess access) {
+        Objects.requireNonNull(registration, "registration");
+        Objects.requireNonNull(payload, "payload");
+        Objects.requireNonNull(access, "access");
+        ByteBuf buf = Unpooled.buffer();
+        writeBody(registration, payload, new RegistryFriendlyByteBuf(buf, access));
+        return buf;
+    }
+
+    /**
+     * Decodes a payload's body, reading all its readable bytes. An empty body is not an error by itself: the decoder
+     * decides.
+     *
+     * @param data the body's bytes
+     * @param registration the payload's registration
+     * @param access the registries the codec may use
+     * @return the payload
+     * @throws UnreadablePayloadException (with index -1) if the decoder throws, or bytes are left over after decoding
+     */
+    public static CustomPacketPayload decodeBody(ByteBuf data, PayloadRegistration<?> registration,
+            RegistryAccess access) {
+        Objects.requireNonNull(data, "data");
+        Objects.requireNonNull(registration, "registration");
+        Objects.requireNonNull(access, "access");
+        return readBody(data, registration, -1, access);
     }
 
     /**
@@ -95,6 +136,17 @@ public final class PayloadWire {
             throw new UnreadablePayloadException(id, index, "it is not registered as "
                     + PayloadLimits.directionName(arriving), null);
         }
+        return new Decoded(registration, readBody(data, registration, index, access));
+    }
+
+    /**
+     * Decodes a body with the registration's codec and checks that nothing is left over.
+     *
+     * @param index the index for the exception, or -1 for an unframed body
+     */
+    private static CustomPacketPayload readBody(ByteBuf data, PayloadRegistration<?> registration, int index,
+            RegistryAccess access) {
+        ResourceLocation id = registration.type().id();
         CustomPacketPayload payload;
         try {
             payload = registration.codec().decode(new RegistryFriendlyByteBuf(data, access));
@@ -106,7 +158,7 @@ public final class PayloadWire {
             throw new UnreadablePayloadException(id, index, (left == 1 ? "1 byte" : left + " bytes")
                     + " left over after decoding", null);
         }
-        return new Decoded(registration, payload);
+        return payload;
     }
 
     /**
@@ -137,7 +189,7 @@ public final class PayloadWire {
     }
 
     @SuppressWarnings("unchecked")
-    private static <T extends CustomPacketPayload> void encodeBody(PayloadRegistration<T> registration,
+    private static <T extends CustomPacketPayload> void writeBody(PayloadRegistration<T> registration,
             CustomPacketPayload payload, RegistryFriendlyByteBuf buf) {
         // The cast is checked by the codec's own use of the payload: a payload of another class throws there.
         StreamCodec<? super RegistryFriendlyByteBuf, T> codec = registration.codec();
@@ -157,7 +209,7 @@ public final class PayloadWire {
         private static final long serialVersionUID = 1L;
         @Nullable
         private final transient ResourceLocation id;
-        /** The index read from the packet, or -1 when it is empty. */
+        /** The index read from the packet, or -1 when it is empty or is an unframed body. */
         private final int index;
         /** Why the packet cannot be read. */
         private final String reason;
@@ -183,7 +235,7 @@ public final class PayloadWire {
         /**
          * The index read from the packet.
          *
-         * @return the index, or -1 when the packet is empty
+         * @return the index, or -1 when the packet is empty or is an unframed body ({@link PayloadWire#decodeBody})
          */
         public int index() {
             return index;

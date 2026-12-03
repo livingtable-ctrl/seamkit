@@ -9,8 +9,8 @@ import java.util.Set;
 import net.minecraft.network.protocol.PacketFlow;
 
 /**
- * One registered payload. Internal: the Forge backend reads these when Seam Kit freezes networking (Fabric has no
- * network backend until Task 11, so on Fabric registration does not freeze); not a stable API for other mods. Mods
+ * One registered payload. Internal: the loader backends read these when Seam Kit freezes networking; not a stable
+ * API for other mods. Mods
  * register payloads through {@link PayloadRegistrar}.
  *
  * @param type the payload type
@@ -18,7 +18,7 @@ import net.minecraft.network.protocol.PacketFlow;
  * @param handler the handler for received payloads
  * @param flows the directions the payload may travel: never empty, and unmodifiable
  * @param thread the thread the handler runs on
- * @param optional whether the payload is optional; on the Forge backend, a peer without it is not disconnected and
+ * @param optional whether the payload is optional; on both loaders, a peer without it is not disconnected and
  *     the payload is not sent to that peer
  * @param <T> the payload type
  */

@@ -83,10 +83,11 @@ public interface SeamPlatform {
     NetworkBackend network();
 
     /**
-     * The channels the network backend created. Internal: for the kit's own tests; not a stable API for other mods.
+     * The namespaces the network backend registered at its freeze point. Internal: for the kit's own tests; not a
+     * stable API for other mods.
      *
-     * @return namespace to hashed channel version, for every channel created; empty when there are none, or when the
-     *     loader's backend creates no channels
+     * @return namespace to hashed version, for every namespace registered; empty when there are none (no mod
+     *     registered payloads, or the backend has not frozen yet)
      */
     Map<String, String> debugNetworkVersions();
 }

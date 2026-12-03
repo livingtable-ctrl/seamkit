@@ -27,6 +27,26 @@ class NetworkMessagesTest {
                 NetworkMessages.versionMismatch("bibliocraft", "1-aaaaaaaa", null));
     }
 
+    // R179: on Fabric a payload travels on its own id, so the text names the payload and no channel.
+    @Test
+    void unreadableByIdNamesPayloadOnly() {
+        assertEquals("Seam Kit could not read payload seamkit_testmod:ping: 1 byte left over after decoding",
+                NetworkMessages.unreadablePayload(Ids.of("seamkit_testmod", "ping"),
+                        "1 byte left over after decoding"));
+        assertEquals("Seam Kit could not read payload seamkit_testmod:ping: "
+                        + NetworkMessages.arrivedBeforeReadyReason(PacketFlow.CLIENTBOUND),
+                NetworkMessages.unreadablePayload(Ids.of("seamkit_testmod", "ping"),
+                        NetworkMessages.arrivedBeforeReadyReason(PacketFlow.CLIENTBOUND)));
+    }
+
+    // R203: a version check that throws disconnects the login with this text before the login is released.
+    @Test
+    void versionCheckFailedNamesNamespaceAndException() {
+        assertEquals("Seam Kit could not check the channel versions for 'bibliocraft': "
+                        + "java.lang.IllegalStateException. Report this to the mod author.",
+                NetworkMessages.versionCheckFailed("bibliocraft", new IllegalStateException("broken")));
+    }
+
     @Test
     void unreadableNamesPayloadOrIndex() {
         assertEquals("Seam Kit could not read payload bibliocraft:open on channel 'bibliocraft:seamkit': "

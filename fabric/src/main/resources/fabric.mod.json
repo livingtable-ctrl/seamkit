@@ -20,6 +20,9 @@
         ],
         "client": [
             "io.github.livingtablectrl.seamkit.fabric.SeamKitFabricClient"
+        ],
+        "server": [
+            "io.github.livingtablectrl.seamkit.fabric.SeamKitFabricServer"
         ]
     },
     "depends": {

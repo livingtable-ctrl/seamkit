@@ -16,17 +16,26 @@ import io.github.livingtablectrl.seamkit.network.PacketDistributor;
 import io.github.livingtablectrl.seamkit.network.PayloadRecipients;
 import io.github.livingtablectrl.seamkit.platform.Services;
 import io.netty.buffer.Unpooled;
+import io.netty.channel.ChannelInboundHandlerAdapter;
+import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.embedded.EmbeddedChannel;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Collection;
 import java.util.HexFormat;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Future;
+import java.util.concurrent.atomic.AtomicReference;
 import javax.annotation.Nullable;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
@@ -34,6 +43,7 @@ import net.minecraft.core.Direction;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.GameTest;
+import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestBatch;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
@@ -44,14 +54,21 @@ import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.game.ClientboundCustomPayloadPacket;
 import net.minecraft.network.protocol.game.ClientboundDisconnectPacket;
 import net.minecraft.network.protocol.game.ServerboundCustomPayloadPacket;
+import net.minecraft.network.protocol.login.ClientboundCustomQueryPacket;
+import net.minecraft.network.protocol.login.ClientboundGameProfilePacket;
+import net.minecraft.network.protocol.login.ClientboundLoginDisconnectPacket;
+import net.minecraft.network.protocol.login.ServerboundCustomQueryPacket;
+import net.minecraft.network.protocol.login.ServerboundHelloPacket;
 import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerLevel;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
+import net.minecraft.server.network.ServerLoginPacketListenerImpl;
 import net.minecraft.server.players.PlayerList;
 import net.minecraft.util.Mth;
 import net.minecraft.world.InteractionHand;
+import net.minecraft.world.entity.Entity;
 import net.minecraft.world.entity.EntityType;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.entity.animal.Pig;
@@ -336,7 +353,7 @@ public class SeamGameTests {
 
     // R128: PayloadRecipients picks players by vanilla's rules. Mock players stand at known points (results are
     // filtered to them, because other tests share the level), and one is moved to the nether. trackingEntity is not
-    // covered here: it asks the loader's network backend; trackingEntityFollowsForgeEvents covers it on Forge.
+    // covered here: it asks the loader's network backend; trackingEntityFollowsTracking covers it.
     @GameTest(template = "empty")
     public static void distributorResolvesRecipients(GameTestHelper h) {
         ServerLevel level = h.getLevel();
@@ -424,7 +441,7 @@ public class SeamGameTests {
     @GameTest(template = "empty")
     public static void forgeChannelRegistered(GameTestHelper h) {
         if (Services.PLATFORM.loaderName().equals("fabric")) {
-            // Task 11 enables this on Fabric.
+            // Fabric has no channels per namespace; fabricReceiversRegistered is its equivalent.
             h.succeed();
             return;
         }
@@ -435,17 +452,37 @@ public class SeamGameTests {
         h.succeed();
     }
 
+    // R190: on Fabric the backend registered both namespaces with the versions R121 gives, and a server play receiver
+    // for each payload that can travel to the server, and none for those that only travel to the client.
+    @GameTest(template = "empty")
+    public static void fabricReceiversRegistered(GameTestHelper h) {
+        if (Services.PLATFORM.loaderName().equals("forge")) {
+            // Forge registers one channel per namespace instead; forgeChannelRegistered covers it.
+            h.succeed();
+            return;
+        }
+        Map<String, String> expected = Map.of(SeamTestMod.MOD_ID, TESTMOD_VERSION,
+                SeamTestMod.OPTIONAL_NAMESPACE, TESTOPT_VERSION);
+        h.assertTrue(Services.PLATFORM.debugNetworkVersions().equals(expected), "expected namespaces " + expected
+                + ", found " + Services.PLATFORM.debugNetworkVersions());
+        Set<ResourceLocation> receivers = SeamTestMod.LOADER_HOOKS.get().serverPlayReceivers();
+        for (String path : List.of("ping", "ping_net")) {
+            h.assertTrue(receivers.contains(Ids.of(SeamTestMod.MOD_ID, path)),
+                    "a server receiver for seamkit_testmod:" + path + " should exist, found " + receivers);
+        }
+        for (ResourceLocation clientOnly : List.of(Ids.of(SeamTestMod.MOD_ID, "pong"), Ids.of(SeamTestMod.MOD_ID,
+                "blob"), Ids.of(SeamTestMod.OPTIONAL_NAMESPACE, "hint"))) {
+            h.assertTrue(!receivers.contains(clientOnly), "no server receiver for " + clientOnly + " should exist");
+        }
+        h.succeed();
+    }
+
     // R154: a ping arriving on a network thread is answered with a pong; the MAIN handler runs on the server thread,
     // the NETWORK one on the thread that received it. R167: a MAIN ping whose connection closes before the server
     // thread runs its task runs no handler. R166: a MAIN handler gets the listener's player as it is when the handler
     // runs, here the new player of a respawn that happened after the ping arrived.
     @GameTest(template = "empty")
     public static void pingRoundTripsOnBothThreads(GameTestHelper h) {
-        if (Services.PLATFORM.loaderName().equals("fabric")) {
-            // Task 11 enables this on Fabric.
-            h.succeed();
-            return;
-        }
         removeLeftoverMocks("seam-mock-ping", "seam-mock-closed", "seam-mock-respawn");
         List<String> nonces = List.of("net-1", "main-1", "closed-1", "respawn-1");
         nonces.forEach(SeamTestMod.PING_PLAYERS::remove);
@@ -458,17 +495,17 @@ public class SeamGameTests {
         // Both run on the server thread, in this tick, so each MAIN ping is decoded here and its handler queued
         // behind the tasks already there. The closed mock's channel closes before its task can run. The respawned
         // mock respawns the way a death respawn does: the listener gets the new player that PlayerList#respawn returns.
-        closing.connection.handleCustomPayload(serverbound(PING_INDEX, "closed-1", false));
+        closing.connection.handleCustomPayload(serverbound(Ping.TYPE.id(), PING_INDEX, "closed-1", false));
         mocks.stream().filter(mock -> mock.player() == closing).findFirst().orElseThrow().channel().close();
         ServerGamePacketListenerImpl listener = respawning.connection;
-        listener.handleCustomPayload(serverbound(PING_INDEX, "respawn-1", false));
+        listener.handleCustomPayload(serverbound(Ping.TYPE.id(), PING_INDEX, "respawn-1", false));
         listener.player = h.getLevel().getServer().getPlayerList().respawn(respawning, false);
         // ping_net first: its pong is written on the sending thread before the ping is even received, so the two
         // threads never write to the in-memory channel at the same time. The thread is created on the server
         // thread and so joins its thread group, which Forge takes as the server side, as for netty's own threads.
         Thread network = new Thread(() -> {
-            player.connection.handleCustomPayload(serverbound(PING_NET_INDEX, "net-1", false));
-            player.connection.handleCustomPayload(serverbound(PING_INDEX, "main-1", false));
+            player.connection.handleCustomPayload(serverbound(PingNet.TYPE.id(), PING_NET_INDEX, "net-1", false));
+            player.connection.handleCustomPayload(serverbound(Ping.TYPE.id(), PING_INDEX, "main-1", false));
         }, "seamkit-test-network");
         network.start();
         List<String> expected = List.of(hex(pong("net-1", false)), hex(pong("main-1", true)));
@@ -476,7 +513,8 @@ public class SeamGameTests {
         h.succeedWhen(() -> {
             h.assertTrue(!network.isAlive(), "the sending thread should finish");
             received.addAll(drain(channel));
-            List<String> pongs = payloads(received, TESTMOD_CHANNEL).stream().map(SeamGameTests::hex).toList();
+            List<String> pongs = payloads(received, channelOf(Pong.TYPE.id())).stream().map(SeamGameTests::hex)
+                    .toList();
             h.assertTrue(pongs.equals(expected), "expected pongs " + expected + ", received " + pongs);
             Player seen = SeamTestMod.PING_PLAYERS.get("respawn-1");
             h.assertTrue(seen != null, "the respawned mock's ping should be handled");
@@ -491,30 +529,31 @@ public class SeamGameTests {
         });
     }
 
-    // R145 / R154: a payload goes only to peers whose channel version equals the server's.
+    // R145 / R154 / R183: a payload goes only to peers that have its namespace at the server's version.
     @GameTest(template = "empty")
     public static void sendSkipsPeersWithoutMatchingChannel(GameTestHelper h) {
-        if (Services.PLATFORM.loaderName().equals("fabric")) {
-            // Task 11 enables this on Fabric.
-            h.succeed();
-            return;
-        }
         List<MockPlayer> mocks = new ArrayList<>();
         try {
+            Map<String, String> wrong =
+                    Map.of(SeamTestMod.MOD_ID, OTHER_VERSION, SeamTestMod.OPTIONAL_NAMESPACE, TESTOPT_VERSION);
+            Map<String, String> withoutOptional = Map.of(SeamTestMod.MOD_ID, TESTMOD_VERSION);
+            // Forge checks versions at join and would disconnect the wrong version there, so its mock joins with the
+            // server's versions and the kit is given the wrong one after. Fabric checks versions at login, which
+            // mocks skip, so its mock joins with the wrong version and registers only the channels that leaves it.
+            boolean forge = Services.PLATFORM.loaderName().equals("forge");
             ServerPlayer matching = joinMockPlayer(h.getLevel(), "seam-mock-match", mocks);
-            ServerPlayer wrongVersion = joinMockPlayer(h.getLevel(), "seam-mock-wrong", mocks);
-            ServerPlayer noOptional = joinMockPlayer(h.getLevel(), "seam-mock-noopt", mocks);
+            ServerPlayer wrongVersion = joinMockPlayer(h.getLevel(), "seam-mock-wrong", mocks,
+                    forge ? Services.PLATFORM.debugNetworkVersions() : wrong);
+            ServerPlayer noOptional = joinMockPlayer(h.getLevel(), "seam-mock-noopt", mocks, withoutOptional);
             LoaderTestHooks hooks = SeamTestMod.LOADER_HOOKS.get();
-            hooks.setRemoteVersions(mocks.get(1).connection(),
-                    Map.of(SeamTestMod.MOD_ID, OTHER_VERSION, SeamTestMod.OPTIONAL_NAMESPACE, TESTOPT_VERSION));
-            hooks.setRemoteVersions(mocks.get(2).connection(), Map.of(SeamTestMod.MOD_ID, TESTMOD_VERSION));
+            hooks.setRemoteVersions(mocks.get(1).connection(), wrong);
             mocks.forEach(mock -> drain(mock.channel()));
             for (ServerPlayer player : List.of(matching, wrongVersion, noOptional)) {
                 PacketDistributor.sendToPlayer(player, new Pong("skip", true));
                 PacketDistributor.sendToPlayer(player, new Hint(7));
             }
             String pong = hex(pong("skip", true));
-            String hint = hex(new byte[] {HINT_INDEX, 7});
+            String hint = hex(framed(HINT_INDEX, new byte[] {7}));
             assertPayloads(h, mocks.get(0), List.of(pong), List.of(hint));
             assertPayloads(h, mocks.get(1), List.of(), List.of(hint));
             // The third mock has the test mod's channel at the right version, so only the optional hint is skipped.
@@ -525,12 +564,14 @@ public class SeamGameTests {
         h.succeed();
     }
 
-    // R144 / R154: the join check disconnects with the kit's text; a missing all-optional namespace is allowed.
+    // R144 / R154 / R180: the version check disconnects with the kit's text; a missing all-optional namespace is
+    // allowed. Forge checks when the player joins; Fabric checks in the login phase, driven here through the real
+    // login listener.
     @GameTest(template = "empty")
     public static void joinCheckDisconnectsWithClearMessage(GameTestHelper h) {
         if (Services.PLATFORM.loaderName().equals("fabric")) {
-            // Task 11 enables this on Fabric.
-            h.succeed();
+            // Succeeds once login C, which waits for room on the player list, has passed.
+            loginCheckOnFabric(h);
             return;
         }
         List<MockPlayer> mocks = new ArrayList<>();
@@ -541,14 +582,10 @@ public class SeamGameTests {
                     Map.of(SeamTestMod.OPTIONAL_NAMESPACE, TESTOPT_VERSION));
             ServerPlayer optionalMissing = joinMockPlayer(h.getLevel(), "seam-mock-joinopt", mocks,
                     Map.of(SeamTestMod.MOD_ID, TESTMOD_VERSION));
-            String wrongText = "Seam Kit channel 'seamkit_testmod' version mismatch: server " + TESTMOD_VERSION
-                    + ", client " + OTHER_VERSION + ". Install matching mod versions.";
-            String missingText = "Seam Kit channel 'seamkit_testmod' version mismatch: server " + TESTMOD_VERSION
-                    + ", client missing. Install matching mod versions.";
-            h.assertTrue(disconnects(drain(mocks.get(0).channel())).equals(List.of(wrongText)),
-                    "a wrong version should be disconnected with: " + wrongText);
-            h.assertTrue(disconnects(drain(mocks.get(1).channel())).equals(List.of(missingText)),
-                    "a missing channel should be disconnected with: " + missingText);
+            h.assertTrue(disconnects(drain(mocks.get(0).channel())).equals(List.of(WRONG_VERSION_TEXT)),
+                    "a wrong version should be disconnected with: " + WRONG_VERSION_TEXT);
+            h.assertTrue(disconnects(drain(mocks.get(1).channel())).equals(List.of(MISSING_TEXT)),
+                    "a missing channel should be disconnected with: " + MISSING_TEXT);
             h.assertTrue(disconnects(drain(mocks.get(2).channel())).isEmpty(),
                     "a missing all-optional channel should not be disconnected");
             PlayerList players = h.getLevel().getServer().getPlayerList();
@@ -562,26 +599,28 @@ public class SeamGameTests {
         h.succeed();
     }
 
-    // R146 / R154: the clientbound limit counts the index byte; one byte over fails before anything is sent.
+    // R146 / R154 / R184: the clientbound limit counts every byte of the packet's data (on Forge the index byte too);
+    // one byte over fails before anything is sent.
     @GameTest(template = "empty")
     public static void oversizedPayloadFailsBeforeSending(GameTestHelper h) {
-        if (Services.PLATFORM.loaderName().equals("fabric")) {
-            // Task 11 enables this on Fabric.
-            h.succeed();
-            return;
-        }
         List<MockPlayer> mocks = new ArrayList<>();
         try {
             ServerPlayer player = joinMockPlayer(h.getLevel(), "seam-mock-blob", mocks);
             EmbeddedChannel channel = mocks.get(0).channel();
             drain(channel);
-            // Index byte + var-int length (3 bytes for this length) + the bytes = 1048576.
-            int fitting = 1048576 - 1 - 3;
+            // The framing (Forge: the index byte; Fabric: nothing) + var-int length (3 bytes for this length) + the
+            // bytes = 1048576.
+            int framing = framed(BLOB_INDEX, new byte[0]).length;
+            int fitting = 1048576 - framing - 3;
             h.assertTrue(FriendlyByteBuf.getVarIntSize(fitting) == 3, "the length should take 3 bytes");
             PacketDistributor.sendToPlayer(player, new Blob(new byte[fitting]));
-            List<byte[]> sent = payloads(drain(channel), TESTMOD_CHANNEL);
-            h.assertTrue(sent.size() == 1 && sent.get(0).length == 1048576 && sent.get(0)[0] == BLOB_INDEX,
-                    "a blob of exactly 1048576 bytes with its index should be sent");
+            List<byte[]> sent = payloads(drain(channel), channelOf(Blob.TYPE.id()));
+            FriendlyByteBuf length = new FriendlyByteBuf(Unpooled.buffer());
+            length.writeVarInt(fitting);
+            byte[] start = framed(BLOB_INDEX, bytesOf(length));
+            h.assertTrue(sent.size() == 1 && sent.get(0).length == 1048576
+                            && Arrays.equals(Arrays.copyOf(sent.get(0), start.length), start),
+                    "a blob of exactly 1048576 bytes, framed and with its length first, should be sent");
             IllegalArgumentException thrown = null;
             try {
                 PacketDistributor.sendToPlayer(player, new Blob(new byte[fitting + 1]));
@@ -592,30 +631,38 @@ public class SeamGameTests {
             String message = String.valueOf(thrown.getMessage());
             h.assertTrue(message.contains("seamkit_testmod:blob") && message.contains("1048576"),
                     "the error should name the payload and the limit: " + message);
-            h.assertTrue(payloads(drain(channel), TESTMOD_CHANNEL).isEmpty(), "nothing should be sent for it");
+            h.assertTrue(payloads(drain(channel), channelOf(Blob.TYPE.id())).isEmpty(),
+                    "nothing should be sent for it");
         } finally {
             finishMocks(mocks);
         }
         h.succeed();
     }
 
-    // R147 / R154: an unknown index, or bytes left over after a ping, disconnect with the kit's text; no pong.
+    // R147 / R154 / R185: a packet that cannot be read (on Forge an unknown index, on Fabric a ping body the decoder
+    // cannot read), or bytes left over after a ping, disconnect with the kit's text; no pong.
     @GameTest(template = "empty")
     public static void unreadablePayloadDisconnects(GameTestHelper h) {
-        if (Services.PLATFORM.loaderName().equals("fabric")) {
-            // Task 11 enables this on Fabric.
-            h.succeed();
-            return;
-        }
         removeLeftoverMocks("seam-mock-unknown", "seam-mock-trailing");
         List<MockPlayer> mocks = new ArrayList<>();
         ServerPlayer unknown = joinMockPlayer(h.getLevel(), "seam-mock-unknown", mocks);
         ServerPlayer trailing = joinMockPlayer(h.getLevel(), "seam-mock-trailing", mocks);
         mocks.forEach(mock -> drain(mock.channel()));
-        FriendlyByteBuf unknownIndex = new FriendlyByteBuf(Unpooled.buffer());
-        unknownIndex.writeByte(200);
-        unknown.connection.handleCustomPayload(new ServerboundCustomPayloadPacket(TESTMOD_CHANNEL, unknownIndex));
-        trailing.connection.handleCustomPayload(serverbound(PING_INDEX, "late", true));
+        List<String> expectedStart;
+        if (Services.PLATFORM.loaderName().equals("forge")) {
+            FriendlyByteBuf unknownIndex = new FriendlyByteBuf(Unpooled.buffer());
+            unknownIndex.writeByte(200);
+            unknown.connection.handleCustomPayload(new ServerboundCustomPayloadPacket(TESTMOD_CHANNEL, unknownIndex));
+            expectedStart = List.of("Seam Kit could not read payload #200",
+                    "Seam Kit could not read payload seamkit_testmod:ping");
+        } else {
+            // An empty ping body: the decoder finds no string length.
+            unknown.connection.handleCustomPayload(new ServerboundCustomPayloadPacket(Ping.TYPE.id(),
+                    new FriendlyByteBuf(Unpooled.buffer())));
+            expectedStart = List.of("Seam Kit could not read payload seamkit_testmod:ping: the decoder failed",
+                    "Seam Kit could not read payload seamkit_testmod:ping: 1 byte left over");
+        }
+        trailing.connection.handleCustomPayload(serverbound(Ping.TYPE.id(), PING_INDEX, "late", true));
         List<List<Object>> received = List.of(new ArrayList<>(), new ArrayList<>());
         // Waits a few ticks, so a pong queued for the main thread would have been sent.
         h.runAfterDelay(5, () -> {
@@ -623,9 +670,11 @@ public class SeamGameTests {
                 for (int i = 0; i < 2; i++) {
                     received.get(i).addAll(drain(mocks.get(i).channel()));
                     List<String> reasons = disconnects(received.get(i));
-                    h.assertTrue(reasons.size() == 1 && reasons.get(0).startsWith("Seam Kit could not read payload"),
-                            "mock " + i + " should be disconnected as unreadable, got " + reasons);
-                    h.assertTrue(payloads(received.get(i), TESTMOD_CHANNEL).isEmpty(), "mock " + i + " got a pong");
+                    h.assertTrue(reasons.size() == 1 && reasons.get(0).startsWith(expectedStart.get(i)),
+                            "mock " + i + " should be disconnected with a text starting " + expectedStart.get(i)
+                                    + ", got " + reasons);
+                    h.assertTrue(payloads(received.get(i), channelOf(Pong.TYPE.id())).isEmpty(),
+                            "mock " + i + " got a pong");
                 }
             } finally {
                 finishMocks(mocks);
@@ -634,15 +683,11 @@ public class SeamGameTests {
         });
     }
 
-    // R150 / R154 / R164: the backend's tracking set follows Forge's start and stop tracking events, both when the
-    // entity is removed and when the player logs out.
+    // R150 / R154 / R164 / R187: the backend's tracking set follows the game's tracking (Forge: its start and stop
+    // tracking events; Fabric: PlayerLookup.tracking), both when the entity is removed and when the player logs out.
+    // R197: read off the server thread, it throws.
     @GameTest(template = "empty")
-    public static void trackingEntityFollowsForgeEvents(GameTestHelper h) {
-        if (Services.PLATFORM.loaderName().equals("fabric")) {
-            // Task 11 enables this on Fabric.
-            h.succeed();
-            return;
-        }
+    public static void trackingEntityFollowsTracking(GameTestHelper h) {
         removeLeftoverMocks("seam-mock-tracker");
         List<MockPlayer> mocks = new ArrayList<>();
         ServerPlayer player = joinMockPlayer(h.getLevel(), "seam-mock-tracker", mocks);
@@ -650,18 +695,60 @@ public class SeamGameTests {
         Pig pig = h.spawn(EntityType.PIG, new Vec3(1.5D, 1.0D, 1.5D));
         Pig kept = h.spawn(EntityType.PIG, new Vec3(2.5D, 1.0D, 1.5D));
         h.startSequence()
-                .thenWaitUntil(() -> h.assertTrue(Services.PLATFORM.network().playersTracking(pig).contains(player)
-                        && Services.PLATFORM.network().playersTracking(kept).contains(player),
+                .thenWaitUntil(() -> h.assertTrue(trackers(pig).contains(player) && trackers(kept).contains(player),
                         "the mock should track both pigs"))
+                .thenExecute(() -> assertTrackingRefusedOffThread(h, kept))
                 .thenExecute(pig::discard)
-                .thenWaitUntil(() -> h.assertTrue(Services.PLATFORM.network().playersTracking(pig).isEmpty(),
-                        "nobody should track the discarded pig"))
+                .thenWaitUntil(() -> h.assertTrue(trackers(pig).isEmpty(), "nobody should track the discarded pig"))
                 // The mock logs out, the way a real disconnect does.
                 .thenExecute(() -> finishMocks(mocks))
-                .thenWaitUntil(() -> h.assertTrue(!Services.PLATFORM.network().playersTracking(kept).contains(player),
+                .thenWaitUntil(() -> h.assertTrue(!trackers(kept).contains(player),
                         "the logged-out mock should no longer track the other pig"))
                 .thenExecute(kept::discard)
                 .thenSucceed();
+    }
+
+    /**
+     * The players tracking an entity, read on the server thread. A backend that throws here fails the test with a
+     * message instead of crashing the server: a sequence step catches only assertion failures; any other exception
+     * escapes and stops the GameTest server.
+     */
+    private static Collection<ServerPlayer> trackers(Entity entity) {
+        try {
+            return Services.PLATFORM.network().playersTracking(entity);
+        } catch (RuntimeException e) {
+            throw new GameTestAssertException("reading the players tracking an entity on the server thread threw "
+                    + e);
+        }
+    }
+
+    /** The text the backends throw with when the tracking players are read off the server thread, written here. */
+    private static final String TRACKING_OFF_THREAD_TEXT = "Seam Kit reads the players tracking an entity from the "
+            + "server's chunk tracking, which only the server thread may use: call it on the server thread, for "
+            + "example from a MAIN handler or enqueueWork";
+
+    /** Reads the players tracking an entity from another thread, which must throw with the kit's text. */
+    private static void assertTrackingRefusedOffThread(GameTestHelper h, Entity entity) {
+        AtomicReference<Throwable> thrown = new AtomicReference<>();
+        Thread other = new Thread(() -> {
+            try {
+                Services.PLATFORM.network().playersTracking(entity);
+            } catch (Throwable t) {
+                thrown.set(t);
+            }
+        }, "seamkit-test-tracking");
+        other.start();
+        try {
+            other.join(10_000L);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("interrupted while waiting for the tracking thread", e);
+        }
+        Throwable result = thrown.get();
+        h.assertTrue(!other.isAlive() && result instanceof IllegalStateException
+                        && TRACKING_OFF_THREAD_TEXT.equals(result.getMessage()),
+                "reading the tracking players off the server thread should throw IllegalStateException with: "
+                        + TRACKING_OFF_THREAD_TEXT + ", got " + result);
     }
 
     /** Places the note block the way a player does, so {@code setPlacedBy} runs with the stack. */
@@ -688,9 +775,11 @@ public class SeamGameTests {
         return drop;
     }
 
-    /** The test mod's channel. */
+    /** The test mod's channel on Forge, and its login query channel on Fabric. */
     private static final ResourceLocation TESTMOD_CHANNEL = Ids.of(SeamTestMod.MOD_ID, "seamkit");
-    /** The payloads' indexes on it: their positions sorted by id (blob, ping, ping_net, pong). */
+    /** The optional namespace's channel on Forge, and its login query channel on Fabric. */
+    private static final ResourceLocation TESTOPT_CHANNEL = Ids.of(SeamTestMod.OPTIONAL_NAMESPACE, "seamkit");
+    /** The payloads' indexes on the Forge channel: their positions sorted by id (blob, ping, ping_net, pong). */
     private static final byte BLOB_INDEX = 0;
     private static final byte PING_INDEX = 1;
     private static final byte PING_NET_INDEX = 2;
@@ -708,6 +797,19 @@ public class SeamGameTests {
             + "seamkit_testopt:hint|C|true");
     /** A version no channel has. */
     private static final String OTHER_VERSION = "1-00000000";
+    /** The disconnect text for a client with {@link #OTHER_VERSION} of the test mod's namespace. */
+    private static final String WRONG_VERSION_TEXT = "Seam Kit channel 'seamkit_testmod' version mismatch: server "
+            + TESTMOD_VERSION + ", client " + OTHER_VERSION + ". Install matching mod versions.";
+    /** The disconnect text for a client with {@link #OTHER_VERSION} of the optional namespace. */
+    private static final String WRONG_OPTIONAL_TEXT = "Seam Kit channel 'seamkit_testopt' version mismatch: server "
+            + TESTOPT_VERSION + ", client " + OTHER_VERSION + ". Install matching mod versions.";
+    /** The disconnect text for a client without the test mod's namespace. */
+    private static final String MISSING_TEXT = "Seam Kit channel 'seamkit_testmod' version mismatch: server "
+            + TESTMOD_VERSION + ", client missing. Install matching mod versions.";
+    /** Per test namespace, the ids of its payloads that travel to the client: what a client with it receives on. */
+    private static final Map<String, List<ResourceLocation>> CLIENTBOUND_IDS = Map.of(
+            SeamTestMod.MOD_ID, List.of(Ids.of(SeamTestMod.MOD_ID, "pong"), Ids.of(SeamTestMod.MOD_ID, "blob")),
+            SeamTestMod.OPTIONAL_NAMESPACE, List.of(Ids.of(SeamTestMod.OPTIONAL_NAMESPACE, "hint")));
 
     /** The first 8 lowercase hex digits of the SHA-256 of a UTF-8 text. */
     private static String sha256Start(String text) {
@@ -719,26 +821,56 @@ public class SeamGameTests {
         }
     }
 
-    /** A serverbound packet on the test mod's channel: the index, the nonce, and optionally one extra byte. */
-    private static ServerboundCustomPayloadPacket serverbound(byte index, String nonce, boolean extraByte) {
-        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
-        buf.writeByte(index);
-        buf.writeUtf(nonce);
-        if (extraByte) {
-            buf.writeByte(0);
+    /**
+     * The channel a payload travels on, written here: on Forge its namespace's channel, {@code <namespace>:seamkit};
+     * on Fabric the payload's own id.
+     */
+    private static ResourceLocation channelOf(ResourceLocation payloadId) {
+        if (Services.PLATFORM.loaderName().equals("forge")) {
+            return Ids.of(payloadId.getNamespace(), "seamkit");
         }
-        return new ServerboundCustomPayloadPacket(TESTMOD_CHANNEL, buf);
+        return payloadId;
     }
 
-    /** The bytes of a pong on the test mod's channel. */
-    private static byte[] pong(String nonce, boolean handledOnMainThread) {
-        FriendlyByteBuf buf = new FriendlyByteBuf(Unpooled.buffer());
-        buf.writeByte(PONG_INDEX);
-        buf.writeUtf(nonce);
-        buf.writeBoolean(handledOnMainThread);
+    /**
+     * The packet data carrying a payload's body, written here: on Forge the payload's index byte, then the body; on
+     * Fabric the body alone.
+     */
+    private static byte[] framed(byte index, byte[] body) {
+        if (!Services.PLATFORM.loaderName().equals("forge")) {
+            return body;
+        }
+        byte[] data = new byte[body.length + 1];
+        data[0] = index;
+        System.arraycopy(body, 0, data, 1, body.length);
+        return data;
+    }
+
+    /** The readable bytes of a buffer, read out of it. */
+    private static byte[] bytesOf(FriendlyByteBuf buf) {
         byte[] bytes = new byte[buf.readableBytes()];
         buf.readBytes(bytes);
         return bytes;
+    }
+
+    /** A serverbound packet of a ping-shaped payload: its framed body, the nonce and optionally one extra byte. */
+    private static ServerboundCustomPayloadPacket serverbound(ResourceLocation id, byte index, String nonce,
+            boolean extraByte) {
+        FriendlyByteBuf body = new FriendlyByteBuf(Unpooled.buffer());
+        body.writeUtf(nonce);
+        if (extraByte) {
+            body.writeByte(0);
+        }
+        return new ServerboundCustomPayloadPacket(channelOf(id),
+                new FriendlyByteBuf(Unpooled.wrappedBuffer(framed(index, bytesOf(body)))));
+    }
+
+    /** The packet data of a pong. */
+    private static byte[] pong(String nonce, boolean handledOnMainThread) {
+        FriendlyByteBuf body = new FriendlyByteBuf(Unpooled.buffer());
+        body.writeUtf(nonce);
+        body.writeBoolean(handledOnMainThread);
+        return framed(PONG_INDEX, bytesOf(body));
     }
 
     private static String hex(byte[] bytes) {
@@ -774,17 +906,275 @@ public class SeamGameTests {
                 .map(packet -> ((ClientboundDisconnectPacket) packet).getReason().getString()).toList();
     }
 
-    /** Checks what a mock received on the two test channels since it was last drained, as hex. */
-    private static void assertPayloads(GameTestHelper h, MockPlayer mock, List<String> testmod, List<String> testopt) {
+    /** Checks the pongs and hints a mock received since it was last drained, as hex. */
+    private static void assertPayloads(GameTestHelper h, MockPlayer mock, List<String> pongs, List<String> hints) {
         List<Object> packets = drain(mock.channel());
-        List<String> onTestmod = payloads(packets, TESTMOD_CHANNEL).stream().map(SeamGameTests::hex).toList();
-        List<String> onTestopt = payloads(packets, Ids.of(SeamTestMod.OPTIONAL_NAMESPACE, "seamkit")).stream()
-                .map(SeamGameTests::hex).toList();
+        List<String> onPong = payloads(packets, channelOf(Pong.TYPE.id())).stream().map(SeamGameTests::hex).toList();
+        List<String> onHint = payloads(packets, channelOf(Hint.TYPE.id())).stream().map(SeamGameTests::hex).toList();
         String name = mock.player().getScoreboardName();
-        h.assertTrue(onTestmod.equals(testmod), name + " expected " + testmod + " on the test mod channel, got "
-                + onTestmod);
-        h.assertTrue(onTestopt.equals(testopt), name + " expected " + testopt + " on the optional channel, got "
-                + onTestopt);
+        h.assertTrue(onPong.equals(pongs), name + " expected pongs " + pongs + ", got " + onPong);
+        h.assertTrue(onHint.equals(hints), name + " expected hints " + hints + ", got " + onHint);
+    }
+
+    /**
+     * R180 / R194 to R196 / R200 / R202 / R205 on Fabric, through the real login listener. First the kit's wait is
+     * checked on a login whose queries are started by hand (R200). Then logins A, B and D answer the kit's queries
+     * their own way and are disconnected, and login E closes before its queries start (R202). Every query the kit did
+     * not send is answered "not understood", as a vanilla client answers.
+     *
+     * <p>Login C passes and is ticked until vanilla accepts it, which proves the kit's wait releases it. Vanilla
+     * refuses a login while the player list is full, and the GameTest server's list holds at most one player; the
+     * other tests of the batch hold mock players for a few ticks. So C waits, tick by tick, until the list has room,
+     * and then runs in one server-thread step, in which no other test can add a player; its player is removed in that
+     * same step.
+     */
+    private static void loginCheckOnFabric(GameTestHelper h) {
+        removeLeftoverMocks("seam-login-c", "seam-login-e");
+        MinecraftServer server = h.getLevel().getServer();
+        LoaderTestHooks hooks = SeamTestMod.LOADER_HOOKS.get();
+        int pendingBefore = hooks.pendingLogins();
+        loginWaitIsHandedOver(h, server, hooks, pendingBefore);
+        Map<ResourceLocation, String> serverVersions = Map.of(TESTMOD_CHANNEL, TESTMOD_VERSION,
+                TESTOPT_CHANNEL, TESTOPT_VERSION);
+        LoginResult wrong = login(server, "seam-login-a", Map.of(TESTMOD_CHANNEL, OTHER_VERSION,
+                TESTOPT_CHANNEL, TESTOPT_VERSION), false);
+        LoginResult missing = login(server, "seam-login-b", Map.of(TESTOPT_CHANNEL, TESTOPT_VERSION), false);
+        LoginResult wrongOptional = login(server, "seam-login-d", Map.of(TESTMOD_CHANNEL, TESTMOD_VERSION,
+                TESTOPT_CHANNEL, OTHER_VERSION), false);
+        for (LoginResult result : List.of(wrong, missing, wrongOptional)) {
+            h.assertTrue(result.queried().equals(serverVersions), "the server should query each namespace with "
+                    + "its version, " + serverVersions + ", but sent " + result.queried());
+        }
+        h.assertTrue(wrong.disconnects().equals(List.of(WRONG_VERSION_TEXT)) && !wrong.open(),
+                "a wrong version should be disconnected and closed with: " + WRONG_VERSION_TEXT + ", got "
+                        + wrong.disconnects() + ", open " + wrong.open());
+        h.assertTrue(missing.disconnects().equals(List.of(MISSING_TEXT)) && !missing.open(),
+                "a missing namespace should be disconnected and closed with: " + MISSING_TEXT + ", got "
+                        + missing.disconnects() + ", open " + missing.open());
+        // The optional namespace answers last here, so this also proves the decision waits for every reply.
+        h.assertTrue(wrongOptional.disconnects().equals(List.of(WRONG_OPTIONAL_TEXT)) && !wrongOptional.open(),
+                "a wrong version of the all-optional namespace should be disconnected and closed with: "
+                        + WRONG_OPTIONAL_TEXT + ", got " + wrongOptional.disconnects() + ", open "
+                        + wrongOptional.open());
+        closedBeforeQueriesLeavesNoRecord(h, server, hooks, pendingBefore);
+        h.assertTrue(hooks.pendingLogins() == pendingBefore, "the kit should hold no record of the closed logins: "
+                + pendingBefore + " before, " + hooks.pendingLogins() + " after");
+        AtomicReference<LoginResult> passed = new AtomicReference<>();
+        h.succeedWhen(() -> {
+            if (passed.get() == null) {
+                PlayerList players = server.getPlayerList();
+                h.assertTrue(players.getPlayerCount() < players.getMaxPlayers(), "login C waits for room on the "
+                        + "player list (at most " + players.getMaxPlayers() + " players), which holds "
+                        + players.getPlayers().stream().map(ServerPlayer::getScoreboardName).toList());
+                // A sequence step catches only assertion failures, so any other exception from the login is turned
+                // into one: this test then fails on its own instead of stopping the GameTest server.
+                try {
+                    passed.set(login(server, "seam-login-c", Map.of(TESTMOD_CHANNEL, TESTMOD_VERSION), true));
+                } catch (RuntimeException e) {
+                    throw new GameTestAssertException("login C threw " + e.getClass().getName() + ": "
+                            + e.getMessage());
+                }
+            }
+            LoginResult optionalMissing = passed.get();
+            h.assertTrue(optionalMissing.queried().equals(serverVersions), "the server should query each namespace "
+                    + "with its version, " + serverVersions + ", but sent " + optionalMissing.queried());
+            h.assertTrue(optionalMissing.disconnects().isEmpty() && optionalMissing.open(),
+                    "a missing all-optional namespace should not be disconnected, got "
+                            + optionalMissing.disconnects());
+            h.assertTrue(optionalMissing.accepted(),
+                    "the login that passed should be accepted within 20 ticks once every reply is in");
+            h.assertTrue(hooks.pendingLogins() == pendingBefore, "the kit should hold no record of the finished "
+                    + "logins: " + pendingBefore + " before, " + hooks.pendingLogins() + " after");
+        });
+    }
+
+    /**
+     * R200: when a login's queries start, the kit hands the login's synchronizer one wait (Fabric's own
+     * {@code QUERY_START} listeners hand over none), keeps a record of the login, and sends its queries; when the login
+     * closes, the wait is done and the record is gone. The queries are started by hand on a login that said hello and
+     * was never ticked, so nothing but the kit's own wait can hold it.
+     */
+    private static void loginWaitIsHandedOver(GameTestHelper h, MinecraftServer server, LoaderTestHooks hooks,
+            int pendingBefore) {
+        LoginConnection login = hello(server, "seam-login-wait");
+        boolean closed = false;
+        try {
+            List<ResourceLocation> queried = new ArrayList<>();
+            List<Future<?>> waits = hooks.startLoginQueries(server, login.listener(), queried);
+            h.assertTrue(waits.size() == 1, "exactly one wait, the kit's, should be handed over, got " + waits.size());
+            Future<?> wait = waits.get(0);
+            h.assertTrue(!wait.isDone(), "the kit's wait should hold the login until it is decided");
+            h.assertTrue(queried.containsAll(List.of(TESTMOD_CHANNEL, TESTOPT_CHANNEL)),
+                    "the kit should send its queries, sent " + queried);
+            h.assertTrue(hooks.pendingLogins() == pendingBefore + 1, "the kit should hold a record of the login: "
+                    + pendingBefore + " before, " + hooks.pendingLogins() + " now");
+            closed = true;
+            login.close();
+            h.assertTrue(wait.isDone(), "the kit's wait should be released once the login closes");
+            h.assertTrue(hooks.pendingLogins() == pendingBefore, "the kit should drop the closed login's record: "
+                    + pendingBefore + " before, " + hooks.pendingLogins() + " after");
+        } finally {
+            if (!closed) {
+                login.close();
+            }
+        }
+    }
+
+    /**
+     * R202 (login E): a login whose channel closed, and whose disconnect event already ran, before its queries start.
+     * The kit's query listener must then drop the record it puts, or nothing ever would. With the kit's wait
+     * released, Fabric may accept even this login, and vanilla then places its player; that player is listed in
+     * {@link #JOINED_MOCKS} and removed like a mock.
+     */
+    private static void closedBeforeQueriesLeavesNoRecord(GameTestHelper h, MinecraftServer server,
+            LoaderTestHooks hooks, int pendingBefore) {
+        LoginConnection login = hello(server, "seam-login-e");
+        List<MockPlayer> accepted = new ArrayList<>();
+        try {
+            login.channel().close();
+            login.listener().onDisconnect(Component.literal("Seam Kit test login closed"));
+            login.listener().tick();
+            if (login.connection().getPacketListener() instanceof ServerGamePacketListenerImpl game) {
+                MockPlayer mock = new MockPlayer(game.player, login.connection(), login.channel());
+                accepted.add(mock);
+                JOINED_MOCKS.put("seam-login-e", mock);
+            }
+            h.assertTrue(hooks.pendingLogins() == pendingBefore, "the kit should hold no record of a login that "
+                    + "closed before its queries started: " + pendingBefore + " before, " + hooks.pendingLogins()
+                    + " after");
+        } finally {
+            RuntimeException cleanup = removeMockPlayers(accepted);
+            login.channel().finishAndReleaseAll();
+            if (cleanup != null) {
+                throw cleanup;
+            }
+        }
+    }
+
+    /**
+     * What one login saw.
+     *
+     * @param queried per kit query channel, the version the server's query carried
+     * @param disconnects the text of every login disconnect packet sent
+     * @param open whether the connection was still open after the last answer (and after acceptance, if asked for)
+     * @param accepted whether the login was accepted (only tried when asked for)
+     */
+    private record LoginResult(Map<ResourceLocation, String> queried, List<String> disconnects, boolean open,
+            boolean accepted) {}
+
+    /**
+     * A login listener on an in-memory channel.
+     *
+     * @param connection the server's side of the connection
+     * @param channel the in-memory channel; packets sent to the client stay in it
+     * @param listener the login listener
+     */
+    private record LoginConnection(Connection connection, EmbeddedChannel channel,
+            ServerLoginPacketListenerImpl listener) {
+        /** Closes the login through its listener, as a real disconnect does, and releases the channel. */
+        void close() {
+            try {
+                listener.onDisconnect(Component.literal("Seam Kit test login closed"));
+            } finally {
+                channel.finishAndReleaseAll();
+            }
+        }
+    }
+
+    /**
+     * Starts a login through vanilla's login listener on an in-memory channel and says hello, with authentication
+     * off (set just before, on the server thread, and restored at once). The login is not ticked.
+     */
+    private static LoginConnection hello(MinecraftServer server, String name) {
+        Connection connection = new Connection(PacketFlow.SERVERBOUND);
+        EmbeddedChannel channel = new EmbeddedChannel(connection);
+        // Fabric's first login tick sends the compression packet; once it is written, vanilla puts its compression
+        // handlers in front of the "decoder" and "encoder" handlers a real pipeline has. These stand in for them.
+        channel.pipeline().addLast("decoder", new ChannelInboundHandlerAdapter());
+        channel.pipeline().addLast("encoder", new ChannelOutboundHandlerAdapter());
+        ServerLoginPacketListenerImpl listener = new ServerLoginPacketListenerImpl(server, connection);
+        connection.setListener(listener);
+        LoginConnection login = new LoginConnection(connection, channel, listener);
+        try {
+            boolean authentication = server.usesAuthentication();
+            server.setUsesAuthentication(false);
+            try {
+                listener.handleHello(new ServerboundHelloPacket(name, Optional.empty()));
+            } finally {
+                server.setUsesAuthentication(authentication);
+            }
+        } catch (RuntimeException | Error e) {
+            login.close();
+            throw e;
+        }
+        return login;
+    }
+
+    /**
+     * Logs a client in (see {@link #hello}), ticks until the kit's queries have been sent, then sends the answers.
+     * A kit query channel in {@code answers} is answered with that version; every other query is answered "not
+     * understood".
+     *
+     * <p>Without {@code accept} the login is never ticked to acceptance. With it, the login is ticked until vanilla
+     * sends its game profile packet (at most 20 ticks); the player it joined is listed in {@link #JOINED_MOCKS} and
+     * removed like a joined mock before this returns. Either way the connection is closed before this returns.
+     */
+    private static LoginResult login(MinecraftServer server, String name, Map<ResourceLocation, String> answers,
+            boolean accept) {
+        LoginConnection login = hello(server, name);
+        Connection connection = login.connection();
+        EmbeddedChannel channel = login.channel();
+        ServerLoginPacketListenerImpl listener = login.listener();
+        MockPlayer accepted = null;
+        try {
+            List<Object> sent = new ArrayList<>();
+            List<ClientboundCustomQueryPacket> queries = new ArrayList<>();
+            Map<ResourceLocation, String> queried = new LinkedHashMap<>();
+            Set<ResourceLocation> kitChannels = Set.of(TESTMOD_CHANNEL, TESTOPT_CHANNEL);
+            for (int tick = 0; tick < 5 && queried.size() < kitChannels.size(); tick++) {
+                listener.tick();
+                for (Object packet : drain(channel)) {
+                    sent.add(packet);
+                    if (packet instanceof ClientboundCustomQueryPacket query) {
+                        queries.add(query);
+                        if (kitChannels.contains(query.getIdentifier())) {
+                            queried.put(query.getIdentifier(), query.getData().readUtf());
+                        }
+                    }
+                }
+            }
+            for (ClientboundCustomQueryPacket query : queries) {
+                String version = answers.get(query.getIdentifier());
+                FriendlyByteBuf reply = null;
+                if (version != null) {
+                    reply = new FriendlyByteBuf(Unpooled.buffer());
+                    reply.writeUtf(version);
+                }
+                listener.handleCustomQueryPacket(new ServerboundCustomQueryPacket(query.getTransactionId(), reply));
+            }
+            sent.addAll(drain(channel));
+            if (accept) {
+                for (int tick = 0; tick < 20 && accepted == null; tick++) {
+                    listener.tick();
+                    List<Object> packets = drain(channel);
+                    sent.addAll(packets);
+                    if (packets.stream().anyMatch(ClientboundGameProfilePacket.class::isInstance)
+                            && connection.getPacketListener() instanceof ServerGamePacketListenerImpl game) {
+                        accepted = new MockPlayer(game.player, connection, channel);
+                        JOINED_MOCKS.put(name, accepted);
+                    }
+                }
+            }
+            List<String> reasons = sent.stream().filter(ClientboundLoginDisconnectPacket.class::isInstance)
+                    .map(packet -> ((ClientboundLoginDisconnectPacket) packet).getReason().getString()).toList();
+            return new LoginResult(queried, reasons, connection.isConnected(), accepted != null);
+        } finally {
+            if (accepted != null) {
+                finishMocks(List.of(accepted));
+            } else {
+                login.close();
+            }
+        }
     }
 
     /** Removes the mocks, throwing the first failure. */
@@ -851,19 +1241,20 @@ public class SeamGameTests {
      * {@code NullPointerException}. Here the connection is the handler of an {@link EmbeddedChannel}, which gives it a
      * channel on both loaders; packets sent to the mock stay in that in-memory channel until a test reads them.
      *
-     * <p>On Forge the kit checks channel versions when a player joins, so the mock's connection first gets the
-     * server's own versions (R153).
+     * <p>The mock has the server's own versions of every namespace (R153, R189): on Forge the kit checks them when a
+     * player joins; on Fabric the mock registers the channels a client with those versions receives on.
      */
     private static ServerPlayer joinMockPlayer(ServerLevel level, String name, List<MockPlayer> mocks) {
-        return joinMockPlayer(level, name, mocks,
-                Services.PLATFORM.loaderName().equals("fabric") ? null : Services.PLATFORM.debugNetworkVersions());
+        return joinMockPlayer(level, name, mocks, Services.PLATFORM.debugNetworkVersions());
     }
 
     /**
-     * Joins a mock player whose connection reports the given remote channel versions (Forge only; null sets none).
+     * Joins a mock player with the given remote versions. They are set through the loader's hook before the join
+     * (Forge checks them there); after the join the mock registers, for each namespace whose given version equals
+     * the server's, that namespace's clientbound payload ids (Fabric records them as the mock's channels).
      */
     private static ServerPlayer joinMockPlayer(ServerLevel level, String name, List<MockPlayer> mocks,
-            @Nullable Map<String, String> remoteVersions) {
+            Map<String, String> remoteVersions) {
         MinecraftServer server = level.getServer();
         ServerPlayer player = new ServerPlayer(server, level, new GameProfile(UUID.randomUUID(), name));
         Connection connection = new Connection(PacketFlow.SERVERBOUND);
@@ -872,10 +1263,18 @@ public class SeamGameTests {
         MockPlayer mock = new MockPlayer(player, connection, channel);
         mocks.add(mock);
         JOINED_MOCKS.put(name, mock);
-        if (remoteVersions != null) {
-            SeamTestMod.LOADER_HOOKS.get().setRemoteVersions(connection, remoteVersions);
-        }
+        LoaderTestHooks hooks = SeamTestMod.LOADER_HOOKS.get();
+        hooks.setRemoteVersions(connection, remoteVersions);
         server.getPlayerList().placeNewPlayer(connection, player);
+        Map<String, String> serverVersions = Services.PLATFORM.debugNetworkVersions();
+        Set<ResourceLocation> channels = new LinkedHashSet<>();
+        CLIENTBOUND_IDS.forEach((namespace, ids) -> {
+            if (serverVersions.containsKey(namespace) && serverVersions.get(namespace).equals(
+                    remoteVersions.get(namespace))) {
+                channels.addAll(ids);
+            }
+        });
+        hooks.registerClientChannels(player, channels);
         return player;
     }
 

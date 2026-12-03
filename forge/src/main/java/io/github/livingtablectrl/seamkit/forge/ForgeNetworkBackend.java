@@ -36,6 +36,7 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.network.protocol.Packet;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.resources.ResourceLocation;
+import net.minecraft.server.MinecraftServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.server.network.ServerGamePacketListenerImpl;
 import net.minecraft.world.entity.Entity;
@@ -212,13 +213,20 @@ public final class ForgeNetworkBackend implements NetworkBackend {
     }
 
     /**
-     * The players whose clients track the entity, from Forge's start and stop tracking events.
+     * The players whose clients track the entity, from Forge's start and stop tracking events. Server thread only,
+     * as the game's tracking is; the thread is checked against the entity's own server. An entity with no server
+     * (one in a client level) is not checked, and nobody tracks it here.
      *
      * @return an unmodifiable copy; empty for an untracked entity
+     * @throws IllegalStateException if called off the thread of the entity's server
      */
     @Override
     public Collection<ServerPlayer> playersTracking(Entity entity) {
         Objects.requireNonNull(entity, "entity");
+        MinecraftServer server = entity.getServer();
+        if (server != null && !server.isSameThread()) {
+            throw new IllegalStateException(NetworkMessages.trackingOffServerThread());
+        }
         synchronized (trackingLock) {
             Set<ServerPlayer> players = tracking.get(entity);
             return players == null ? List.of() : List.copyOf(players);

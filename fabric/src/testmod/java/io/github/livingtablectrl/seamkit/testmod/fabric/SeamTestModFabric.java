@@ -28,9 +28,7 @@ public final class SeamTestModFabric implements ModInitializer {
         SeamTestMod.NOTE_BLOCK.bind(() -> block);
         SeamTestMod.NOTE_BLOCK_ENTITY.bind(() -> blockEntity);
         SeamTestMod.NOTE_BLOCK_ITEM.bind(() -> item);
-        LoaderTestHooks hooks = (connection, versions) -> {
-            throw new UnsupportedOperationException("Remote channel versions cannot be set on Fabric yet (Task 11)");
-        };
+        LoaderTestHooks hooks = new FabricLoaderTestHooks();
         SeamTestMod.LOADER_HOOKS.bind(() -> hooks);
 
         // The test loot table uses seamkit:copy_components; Fabric mods opt in during onInitialize.

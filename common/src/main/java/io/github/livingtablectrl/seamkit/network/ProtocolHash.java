@@ -21,8 +21,8 @@ import net.minecraft.network.protocol.PacketFlow;
  * joined with {@code \n}, with no trailing newline, and encoded as UTF-8. The handler thread is not hashed: it only
  * changes local behaviour.
  *
- * <p>Internal: {@link Payloads#freeze} uses it for the versions it hands to the loader backend (only the Forge backend
- * calls that, as Fabric has no network backend until Task 11); not a stable API for other mods.
+ * <p>Internal: {@link Payloads#freeze} uses it for the versions it hands to the loader backend; not a stable API for
+ * other mods.
  */
 public final class ProtocolHash {
     /** Seam Kit's own wire format version, the first line of every hashed text. */

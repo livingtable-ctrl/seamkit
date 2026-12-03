@@ -5,10 +5,9 @@ import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.resources.ResourceLocation;
 
 /**
- * The size limits of a custom payload on 1.20.1, the same as vanilla's custom payload packets. The Forge backend
- * checks every payload with {@link #check} before sending it, so an oversized payload fails at the sender with a
- * clear error instead of a disconnect at the receiver. Fabric has no network backend until Task 11 (sends there
- * throw).
+ * The size limits of a custom payload on 1.20.1, the same as vanilla's custom payload packets. The Forge and Fabric
+ * backends check every payload with {@link #check} before sending it, so an oversized payload fails at the sender
+ * with a clear error instead of a disconnect at the receiver.
  */
 public final class PayloadLimits {
     /** The largest payload, in bytes, a server may send to a client. */

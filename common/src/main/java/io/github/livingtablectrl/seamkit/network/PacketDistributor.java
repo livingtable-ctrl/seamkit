@@ -21,10 +21,9 @@ import net.minecraft.world.level.ChunkPos;
  *
  * <p>Every payload passed is checked before anything is sent: it must be registered, for the direction it is sent
  * in, or an {@link IllegalArgumentException} is thrown. Each payload is handed to the backend separately, in argument
- * order, for each recipient; the Forge backend sends each as its own packet (see {@code NOTES/api-differences.md}).
- * No recipients means nothing is handed over. The Forge backend also skips a payload registered as optional for a
- * player who cannot read it, and size-checks and encodes every payload. Fabric has no network backend until Task 11:
- * there every payload handed to the backend throws {@link UnsupportedOperationException}.
+ * order, for each recipient; both loader backends send each as its own packet (see
+ * {@code NOTES/api-differences.md}). No recipients means nothing is handed over. The backends also skip a payload
+ * for a peer that cannot read it, and size-check and encode every payload.
  */
 public final class PacketDistributor {
     private PacketDistributor() {}
@@ -112,13 +111,15 @@ public final class PacketDistributor {
     }
 
     /**
-     * Sends payloads to the players whose clients track an entity, not the entity itself.
+     * Sends payloads to the players whose clients track an entity, not the entity itself. Call it on the thread of
+     * the entity's server: the tracking players are read from the server's chunk tracking, as vanilla does.
      *
      * @param entity a server-side entity
      * @param payload the first payload
      * @param payloads more payloads
      * @throws IllegalArgumentException if a payload is not registered for clientbound sending, or the entity is not
      *     server-side
+     * @throws IllegalStateException if called off the thread of the entity's server
      */
     public static void sendToPlayersTrackingEntity(Entity entity, CustomPacketPayload payload,
             CustomPacketPayload... payloads) {
@@ -128,13 +129,16 @@ public final class PacketDistributor {
     }
 
     /**
-     * Sends payloads to the players whose clients track an entity, and to the entity itself if it is a player.
+     * Sends payloads to the players whose clients track an entity, and to the entity itself if it is a player. Call
+     * it on the thread of the entity's server: the tracking players are read from the server's chunk tracking, as
+     * vanilla does.
      *
      * @param entity a server-side entity
      * @param payload the first payload
      * @param payloads more payloads
      * @throws IllegalArgumentException if a payload is not registered for clientbound sending, or the entity is not
      *     server-side
+     * @throws IllegalStateException if called off the thread of the entity's server
      */
     public static void sendToPlayersTrackingEntityAndSelf(Entity entity, CustomPacketPayload payload,
             CustomPacketPayload... payloads) {

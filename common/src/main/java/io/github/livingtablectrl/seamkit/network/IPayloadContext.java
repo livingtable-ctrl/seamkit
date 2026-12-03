@@ -9,7 +9,7 @@ import net.minecraft.world.entity.player.Player;
 /**
  * What a payload handler knows about the payload it is handling. Mirrors part of NeoForge 21.1's
  * {@code IPayloadContext}: only the members listed here exist on 1.20.1 (see {@code NOTES/api-differences.md}).
- * The Forge backend implements it; Fabric does not yet, as it has no network backend until Task 11.
+ * The Forge and Fabric backends implement it.
  */
 public interface IPayloadContext {
     /**

@@ -18,14 +18,13 @@ import net.minecraft.resources.ResourceLocation;
  * The entry point for registering payloads, and the registration state shared by every registrar. The 1.21
  * equivalent is NeoForge's {@code RegisterPayloadHandlersEvent#registrar}; see {@code NOTES/api-differences.md}.
  *
- * <p>Register during mod construction (Forge) or {@code onInitialize} (Fabric). The Forge backend freezes
+ * <p>Register during mod construction (Forge) or {@code onInitialize} (Fabric). Each loader backend freezes
  * registration through {@link #freeze} at its freeze point, before any remote connection can join; registering after
- * that throws. Fabric has no network backend until Task 11 (on Fabric, registration does not freeze and sends
- * throw).
+ * that throws.
  *
  * <p>All state is guarded by one lock, because Forge constructs mods in parallel. Nothing here registers, attaches
- * or logs anything until a loader backend calls {@link #freeze}, which only the Forge backend does; it then creates
- * channels only for namespaces that have payloads.
+ * or logs anything until a loader backend calls {@link #freeze}; the backend then registers channels or receivers
+ * only for namespaces that have payloads.
  */
 public final class Payloads {
     /** Forge's channel discriminator is one byte, so a namespace holds at most this many payloads on any loader. */
@@ -89,8 +88,8 @@ public final class Payloads {
 
     /**
      * Freezes registration and hands every namespace that has payloads to the backend, in namespace order, each with
-     * its registrations sorted by id and its hashed version. Internal: the Forge backend calls it once at its freeze
-     * point (Fabric has no network backend until Task 11 and does not call it); not a stable API for other mods.
+     * its registrations sorted by id and its hashed version. Internal: each loader backend calls it once at its
+     * freeze point; not a stable API for other mods.
      * Later calls do nothing. With no payloads it calls nothing.
      *
      * <p>The state is marked frozen before anything is delivered, so if {@code registerNamespace} throws, the
