@@ -47,7 +47,9 @@ Each module also has a `testmod` source set: the test mod `seamkit_testmod`.
 |---|---|
 | Build everything (includes `check`) | `./gradlew build` |
 | Unit tests (JUnit 5 via `fabric-loader-junit`, which exercises the common code) | `./gradlew test`; the tests live in `:fabric:test` |
-| Build-logic tests (the GameTest source checks in `buildSrc`) | `./gradlew -p buildSrc test` |
+| Build-logic tests (the GameTest source checks and the no-mixin scanner, in `buildSrc`) | `./gradlew -p buildSrc test` |
+| No-mixin jar check, all modules (also part of `check`) | `./gradlew :forge:verifyNoMixins :fabric:verifyNoMixins :common:verifyNoMixins` |
+| Build-logic tests on the real jars (run after `./gradlew build`; fails if a jar was not scanned) | `./gradlew -p buildSrc test -Pseamkit.requireRealJars` |
 | Forge game tests (expect "All N required tests passed") | `./gradlew :forge:runGameTestServer` |
 | Fabric game tests (report: `fabric/build/gametest-report.xml`) | `./gradlew :fabric:runGametest` |
 | Coexistence game tests, Forge (NeoBackports, Architectury, Connector, FFAPI) | `./gradlew :forge:runCoexistenceGameTestServer` |
