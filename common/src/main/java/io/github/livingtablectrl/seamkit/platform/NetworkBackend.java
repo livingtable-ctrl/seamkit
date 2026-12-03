@@ -11,8 +11,8 @@ import net.minecraft.world.entity.Entity;
 
 /**
  * The loader's side of Seam Kit networking: channels, sending and the "can send" check. Internal: each loader module
- * is to implement it behind {@link SeamPlatform#network()} (Tasks 10 and 11; until then
- * {@link UnavailableNetworkBackend}); not a stable API for other mods.
+ * implements it behind {@link SeamPlatform#network()} (Forge does; Fabric returns {@link UnavailableNetworkBackend}
+ * until Task 11); not a stable API for other mods.
  *
  * <p>Contract every backend must keep:
  * <ul>

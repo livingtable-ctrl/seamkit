@@ -141,9 +141,9 @@ public final class PayloadRegistrar {
     }
 
     /**
-     * A registrar for the same namespace whose payloads are optional. Under the loader backends' contract (Tasks 10
-     * and 11), a peer without them is not disconnected and they are not sent to a peer that cannot read them. This
-     * registrar is unchanged.
+     * A registrar for the same namespace whose payloads are optional. On the Forge backend, a peer without them is not
+     * disconnected and they are not sent to a peer that cannot read them. Fabric has no network backend until
+     * Task 11 (on Fabric, registration does not freeze and sends throw). This registrar is unchanged.
      *
      * @return the new registrar
      */

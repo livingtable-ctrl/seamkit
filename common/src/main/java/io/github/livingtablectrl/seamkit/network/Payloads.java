@@ -18,13 +18,14 @@ import net.minecraft.resources.ResourceLocation;
  * The entry point for registering payloads, and the registration state shared by every registrar. The 1.21
  * equivalent is NeoForge's {@code RegisterPayloadHandlersEvent#registrar}; see {@code NOTES/api-differences.md}.
  *
- * <p>Register during mod construction (Forge) or {@code onInitialize} (Fabric). The contract for the loader
- * backends (written in Tasks 10 and 11) is that each freezes registration through {@link #freeze} at its own point,
- * before any remote connection can join; registering after that throws.
+ * <p>Register during mod construction (Forge) or {@code onInitialize} (Fabric). The Forge backend freezes
+ * registration through {@link #freeze} at its freeze point, before any remote connection can join; registering after
+ * that throws. Fabric has no network backend until Task 11 (on Fabric, registration does not freeze and sends
+ * throw).
  *
  * <p>All state is guarded by one lock, because Forge constructs mods in parallel. Nothing here registers, attaches
- * or logs anything until a loader backend calls {@link #freeze} (Tasks 10 and 11), and then, under the backends'
- * contract, only for namespaces that have payloads.
+ * or logs anything until a loader backend calls {@link #freeze}, which only the Forge backend does; it then creates
+ * channels only for namespaces that have payloads.
  */
 public final class Payloads {
     /** Forge's channel discriminator is one byte, so a namespace holds at most this many payloads on any loader. */
@@ -88,9 +89,9 @@ public final class Payloads {
 
     /**
      * Freezes registration and hands every namespace that has payloads to the backend, in namespace order, each with
-     * its registrations sorted by id and its hashed version. Internal: to be called once by each loader backend at its
-     * freeze point (Tasks 10 and 11); not a stable API for other mods. Later calls do nothing. With no payloads it
-     * calls nothing.
+     * its registrations sorted by id and its hashed version. Internal: the Forge backend calls it once at its freeze
+     * point (Fabric has no network backend until Task 11 and does not call it); not a stable API for other mods.
+     * Later calls do nothing. With no payloads it calls nothing.
      *
      * <p>The state is marked frozen before anything is delivered, so if {@code registerNamespace} throws, the
      * namespaces after it are not delivered and nothing retries them. It runs while this class's lock is held.

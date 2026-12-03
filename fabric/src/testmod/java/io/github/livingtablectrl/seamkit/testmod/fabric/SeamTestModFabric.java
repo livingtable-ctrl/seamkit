@@ -1,6 +1,7 @@
 package io.github.livingtablectrl.seamkit.testmod.fabric;
 
 import io.github.livingtablectrl.seamkit.component.SeamLoot;
+import io.github.livingtablectrl.seamkit.testmod.LoaderTestHooks;
 import io.github.livingtablectrl.seamkit.testmod.NoteTestBlock;
 import io.github.livingtablectrl.seamkit.testmod.NoteTestBlockEntity;
 import io.github.livingtablectrl.seamkit.testmod.SeamTestMod;
@@ -27,6 +28,10 @@ public final class SeamTestModFabric implements ModInitializer {
         SeamTestMod.NOTE_BLOCK.bind(() -> block);
         SeamTestMod.NOTE_BLOCK_ENTITY.bind(() -> blockEntity);
         SeamTestMod.NOTE_BLOCK_ITEM.bind(() -> item);
+        LoaderTestHooks hooks = (connection, versions) -> {
+            throw new UnsupportedOperationException("Remote channel versions cannot be set on Fabric yet (Task 11)");
+        };
+        SeamTestMod.LOADER_HOOKS.bind(() -> hooks);
 
         // The test loot table uses seamkit:copy_components; Fabric mods opt in during onInitialize.
         SeamLoot.enableCopyComponents();

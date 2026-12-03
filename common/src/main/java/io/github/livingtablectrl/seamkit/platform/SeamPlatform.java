@@ -1,5 +1,6 @@
 package io.github.livingtablectrl.seamkit.platform;
 
+import java.util.Map;
 import java.util.Optional;
 import javax.annotation.Nullable;
 import net.minecraft.core.RegistryAccess;
@@ -80,4 +81,12 @@ public interface SeamPlatform {
      * @return the backend
      */
     NetworkBackend network();
+
+    /**
+     * The channels the network backend created. Internal: for the kit's own tests; not a stable API for other mods.
+     *
+     * @return namespace to hashed channel version, for every channel created; empty when there are none, or when the
+     *     loader's backend creates no channels
+     */
+    Map<String, String> debugNetworkVersions();
 }

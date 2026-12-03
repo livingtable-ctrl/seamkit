@@ -21,10 +21,10 @@ import net.minecraft.world.level.ChunkPos;
  *
  * <p>Every payload passed is checked before anything is sent: it must be registered, for the direction it is sent
  * in, or an {@link IllegalArgumentException} is thrown. Each payload is handed to the backend separately, in argument
- * order, for each recipient; under the loader backends' contract (Tasks 10 and 11) each becomes its own packet (see
- * {@code NOTES/api-differences.md}). No recipients means nothing is handed over. The same contract says a payload
- * registered as optional is skipped for a player who cannot read it, and every payload is size-checked and encoded
- * by the backend.
+ * order, for each recipient; the Forge backend sends each as its own packet (see {@code NOTES/api-differences.md}).
+ * No recipients means nothing is handed over. The Forge backend also skips a payload registered as optional for a
+ * player who cannot read it, and size-checks and encodes every payload. Fabric has no network backend until Task 11:
+ * there every payload handed to the backend throws {@link UnsupportedOperationException}.
  */
 public final class PacketDistributor {
     private PacketDistributor() {}

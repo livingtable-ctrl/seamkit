@@ -28,6 +28,10 @@ required test fails.
 - Manual: with Sinytra Connector and the Fabric build of Seam Kit installed next to Forge, the game must stop at
   startup with "seamkit-fabric is running under Sinytra Connector next to Forge; install only the Forge build of
   Seam Kit (seamkit-forge)." There is no automated test for this.
+- Manual, until Tasks 12 and 18 automate it: build the test mod twice, the second time with one extra payload
+  registered in `SeamTestMod`. A Forge client with one build joining a Forge server with the other must be
+  disconnected with "Seam Kit channel 'seamkit_testmod' version mismatch: server <version>, client <version>.
+  Install matching mod versions.", naming both channel versions.
 
 ## Build skeleton
 

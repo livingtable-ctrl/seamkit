@@ -1,6 +1,7 @@
 package io.github.livingtablectrl.seamkit.testmod.forge;
 
 import io.github.livingtablectrl.seamkit.component.SeamLoot;
+import io.github.livingtablectrl.seamkit.testmod.LoaderTestHooks;
 import io.github.livingtablectrl.seamkit.testmod.NoteTestBlock;
 import io.github.livingtablectrl.seamkit.testmod.NoteTestBlockEntity;
 import io.github.livingtablectrl.seamkit.testmod.SeamGameTests;
@@ -41,6 +42,8 @@ public final class SeamTestModForge {
         SeamTestMod.NOTE_BLOCK.bind(block);
         SeamTestMod.NOTE_BLOCK_ENTITY.bind(blockEntity);
         SeamTestMod.NOTE_BLOCK_ITEM.bind(item);
+        LoaderTestHooks hooks = new ForgeLoaderTestHooks();
+        SeamTestMod.LOADER_HOOKS.bind(() -> hooks);
         BLOCKS.register(modBus);
         BLOCK_ENTITIES.register(modBus);
         ITEMS.register(modBus);

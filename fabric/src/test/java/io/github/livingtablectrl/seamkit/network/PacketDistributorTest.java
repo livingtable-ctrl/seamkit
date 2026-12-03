@@ -134,7 +134,8 @@ class PacketDistributorTest {
     void eachRecipientGetsPayloadsInOrder() {
         // A ServerPlayer cannot be built in a unit test, so the real dispatch overload gets placeholder strings through
         // a raw cast, and the stub records each sendToPlayers call. The NetworkBackend#sendToPlayers default (one
-        // sendToPlayer per recipient) is covered only once Tasks 10 and 11 bring real backends and mock players.
+        // sendToPlayer per recipient) is still not covered by a real backend, because ForgeNetworkBackend overrides
+        // it; Task 11 must cover it, or the Fabric backend must use it under test.
         Collection<ServerPlayer> recipients = (Collection) List.of("alice", "bob");
         Sample first = sample("demo", "down");
         Sample second = sample("demo", "both");

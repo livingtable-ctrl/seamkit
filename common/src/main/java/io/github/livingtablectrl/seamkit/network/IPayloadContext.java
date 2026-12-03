@@ -9,11 +9,12 @@ import net.minecraft.world.entity.player.Player;
 /**
  * What a payload handler knows about the payload it is handling. Mirrors part of NeoForge 21.1's
  * {@code IPayloadContext}: only the members listed here exist on 1.20.1 (see {@code NOTES/api-differences.md}).
- * The loader backends implement it (Tasks 10 and 11).
+ * The Forge backend implements it; Fabric does not yet, as it has no network backend until Task 11.
  */
 public interface IPayloadContext {
     /**
-     * The player on the receiving side: the sender on the server, or the local player on the client.
+     * The player on the receiving side when the handler was called: the sender on the server, or the local player
+     * on the client; for a handler on the main thread, the current player. Never null in a handler.
      *
      * @return the player
      */

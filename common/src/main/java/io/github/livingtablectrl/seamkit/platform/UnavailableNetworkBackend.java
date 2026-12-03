@@ -12,8 +12,7 @@ import net.minecraft.world.entity.Entity;
  * mods. It reports "not frozen", so payloads can be registered, and every other method throws
  * {@link UnsupportedOperationException}. It logs nothing.
  *
- * <p>Temporary: the real Forge and Fabric backends (Tasks 10 and 11 of the foundations plan) replace it, and it is
- * deleted then.
+ * <p>Temporary: only Fabric uses it now; Task 11 deletes it.
  */
 public final class UnavailableNetworkBackend implements NetworkBackend {
     /** The one instance. */

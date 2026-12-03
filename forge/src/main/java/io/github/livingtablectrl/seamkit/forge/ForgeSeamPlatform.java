@@ -4,7 +4,7 @@ import io.github.livingtablectrl.seamkit.SeamKit;
 import io.github.livingtablectrl.seamkit.platform.NetworkBackend;
 import io.github.livingtablectrl.seamkit.platform.RunningServer;
 import io.github.livingtablectrl.seamkit.platform.SeamPlatform;
-import io.github.livingtablectrl.seamkit.platform.UnavailableNetworkBackend;
+import java.util.Map;
 import java.util.Optional;
 import javax.annotation.Nullable;
 import net.minecraft.core.RegistryAccess;
@@ -53,10 +53,16 @@ public final class ForgeSeamPlatform implements SeamPlatform {
         return RunningServer.registryAccess(isPhysicalClient());
     }
 
-    /** Not written yet for this loader: {@link UnavailableNetworkBackend} until its real backend replaces it. */
+    /** The one {@link ForgeNetworkBackend}. */
     @Override
     public NetworkBackend network() {
-        return UnavailableNetworkBackend.INSTANCE;
+        return ForgeNetworkBackend.INSTANCE;
+    }
+
+    /** The namespace and hashed version of every channel {@link ForgeNetworkBackend} created. */
+    @Override
+    public Map<String, String> debugNetworkVersions() {
+        return ForgeNetworkBackend.INSTANCE.versions();
     }
 
     @Override
