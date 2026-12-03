@@ -9,3 +9,6 @@ RETRO task-12 (two-sided runtime test: CI runtime jobs on Forge, Fabric and NeoF
 - `MinecraftServer.isSingleplayer()` is true only on the integrated server (only `IntegratedServer` sets the singleplayer profile), which makes it a clean guard for test-mod code that must never touch GameTest mocks.
 - The public GitHub API reports CI runs and step results without `gh` or a token: `/repos/<owner>/<repo>/actions/runs` and `/actions/runs/<id>/jobs`.
 - Text passed through the shell tool loses one level of backslashes (`\\d` arrives as `\d`, then `d` in a JS string): write scripts with regex escapes to a file with the file tool instead.
+- A CI probe commit can be built without switching branches: a temporary `GIT_INDEX_FILE`, `read-tree` of the base, `hash-object -w` and `update-index --cacheinfo` (keep the mode from `ls-tree`), `write-tree`, `commit-tree`.
+- The history path scan walks `git rev-list --all`, so a commit on no ref is not scanned: point a ref at it (no checkout needed) before the scan and the push.
+- Unauthenticated GitHub API calls are limited to 60 an hour: poll a CI run every 2 to 3 minutes at most.
