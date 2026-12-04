@@ -3,8 +3,15 @@ plugins {
     id 'net.neoforged.moddev.legacyforge'
 }
 
+// The test mod's build-time variant (-Ptestmod.variant, see buildSrc's seamkit.build.TestmodVariant): its source
+// tree is compiled here too, so the IDE sees a complete test mod; the loaders add the same tree to their own testmod.
+ext.testmodVariant = seamkit.build.TestmodVariant.of(project)
+ext.testmodVariantClassifier = seamkit.build.TestmodVariant.classifier(testmodVariant)
+
 sourceSets {
-    testmod
+    testmod {
+        java.srcDir(seamkit.build.TestmodVariant.sourceDir(project, testmodVariant))
+    }
     // API-shape compile test (Task 16): copies of real 1.21 call sites, compiled against the kit only.
     // Nothing from this source set is packaged, published or run.
     apishape
@@ -53,6 +60,7 @@ configurations {
 artifacts {
     commonJava sourceSets.main.java.sourceDirectories.singleFile
     commonResources sourceSets.main.resources.sourceDirectories.singleFile
-    commonTestmodJava sourceSets.testmod.java.sourceDirectories.singleFile
+    // Only the shared tree: each loader adds the variant tree itself (multiloader-loader.gradle).
+    commonTestmodJava file('src/testmod/java')
     commonTestmodResources sourceSets.testmod.resources.sourceDirectories.singleFile
 }

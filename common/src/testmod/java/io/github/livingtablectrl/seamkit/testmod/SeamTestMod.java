@@ -6,7 +6,9 @@ import io.github.livingtablectrl.seamkit.component.DataComponentType;
 import io.github.livingtablectrl.seamkit.network.HandlerThread;
 import io.github.livingtablectrl.seamkit.network.IPayloadContext;
 import io.github.livingtablectrl.seamkit.network.PacketDistributor;
+import io.github.livingtablectrl.seamkit.network.PayloadLimits;
 import io.github.livingtablectrl.seamkit.network.Payloads;
+import io.github.livingtablectrl.seamkit.platform.Services;
 import java.util.Map;
 import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
@@ -34,6 +36,13 @@ public final class SeamTestMod {
     public static final String CI_NONCE = "ci";
     /** The nonce of the pong a singleplayer server sends a player who joined (CI's runtime jobs look for it). */
     public static final String JOIN_NONCE = "join";
+    /**
+     * The nonce of the ping the server answers with a blob one byte over the clientbound limit (R254): the kit's size
+     * error is thrown inside the handler and logged, and nothing is sent.
+     */
+    public static final String OVERSIZE_NONCE = "oversize";
+    /** The nonce of the ping a client sends after the oversize ping; its pong shows the connection still works. */
+    public static final String AFTER_NONCE = "after";
 
     /** The registry path of the note test block, its block entity type and its item. */
     public static final String NOTE_BLOCK_PATH = "note_block_test";
@@ -72,7 +81,8 @@ public final class SeamTestMod {
     /**
      * The test payloads: ping, ping_net, pong and blob in this mod's namespace, and hint in an optional one. The pong
      * handler records the pong, then hands it to {@link SeamTestModClient#pongReceived}; clientbound handlers run
-     * only on a physical client, so that client-only class is loaded only there.
+     * only on a physical client, so that client-only class is loaded only there. The build-time variant
+     * ({@link TestModVariant}, R253) then adds its own payloads to this mod's namespace: none in the default variant.
      */
     private static void registerPayloads() {
         Payloads.registrar(MOD_ID, "1")
@@ -84,15 +94,21 @@ public final class SeamTestMod {
                 .playToClient(Blob.TYPE, Blob.STREAM_CODEC, (blob, context) -> {})
                 .executesOn(HandlerThread.NETWORK)
                 .playToServer(PingNet.TYPE, PingNet.STREAM_CODEC, (ping, context) -> answer(ping.nonce(), context));
+        TestModVariant.registerExtraPayloads(Payloads.registrar(MOD_ID, "1"));
         Payloads.registrar(OPTIONAL_NAMESPACE, "1").optional()
                 .playToClient(Hint.TYPE, Hint.STREAM_CODEC, (hint, context) -> {});
     }
 
     /**
      * Records the context's player under the nonce, then replies with a pong saying whether the server handled the
-     * ping on its own thread.
+     * ping on its own thread. The nonce {@link #OVERSIZE_NONCE} instead gets a blob one byte over the clientbound
+     * limit and records nothing (R254): the kit's size check throws here, inside the handler, and the backend logs it.
      */
     private static void answer(String nonce, IPayloadContext context) {
+        if (nonce.equals(OVERSIZE_NONCE)) {
+            context.reply(new Blob(new byte[oversizeBlobLength()]));
+            return;
+        }
         PING_PLAYERS.put(nonce, context.player());
         boolean onMain = context.player().getServer().isSameThread();
         context.reply(new Pong(nonce, onMain));
@@ -110,6 +126,15 @@ public final class SeamTestMod {
         if (server.isSingleplayer()) {
             PacketDistributor.sendToPlayer(player, new Pong(JOIN_NONCE, server.isSameThread()));
         }
+    }
+
+    /**
+     * The length of a blob whose framed payload is {@code PayloadLimits.CLIENTBOUND_MAX + 1} bytes: the loader's
+     * framing (on Forge the index byte, on Fabric nothing), the var-int length (3 bytes at this size) and the bytes.
+     */
+    static int oversizeBlobLength() {
+        int framing = Services.PLATFORM.loaderName().equals("forge") ? 1 : 0;
+        return PayloadLimits.CLIENTBOUND_MAX + 1 - framing - 3;
     }
 
     public static ResourceLocation id(String path) {

@@ -13,6 +13,7 @@ import io.github.livingtablectrl.seamkit.component.vanilla.ItemEnchantments;
 import io.github.livingtablectrl.seamkit.component.vanilla.ItemLore;
 import io.github.livingtablectrl.seamkit.component.vanilla.WrittenBookContent;
 import io.github.livingtablectrl.seamkit.network.PacketDistributor;
+import io.github.livingtablectrl.seamkit.network.PayloadLimits;
 import io.github.livingtablectrl.seamkit.network.PayloadRecipients;
 import io.github.livingtablectrl.seamkit.platform.Services;
 import io.netty.buffer.Unpooled;
@@ -34,6 +35,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.Future;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.annotation.Nullable;
@@ -91,6 +93,9 @@ import net.minecraft.world.level.storage.loot.functions.LootItemFunctionType;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
 import net.minecraft.world.phys.Vec3;
+import org.apache.logging.log4j.LogManager;
+import org.apache.logging.log4j.core.LogEvent;
+import org.apache.logging.log4j.core.appender.AbstractAppender;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
@@ -639,6 +644,223 @@ public class SeamGameTests {
             finishMocks(mocks);
         }
         h.succeed();
+    }
+
+    // R254 / R255: a handler whose reply is one byte over the clientbound limit. The kit's size error is thrown inside
+    // the handler, the backend logs it at ERROR on the kit's logger and nowhere else, nothing is sent for it, and the
+    // player stays connected: the next ping is answered as usual.
+    @GameTest(template = "empty")
+    public static void oversizedReplyIsLoggedAndPlayerStaysConnected(GameTestHelper h) {
+        removeLeftoverMocks("seam-mock-oversize");
+        List<String> nonces = List.of(SeamTestMod.OVERSIZE_NONCE, SeamTestMod.AFTER_NONCE);
+        nonces.forEach(SeamTestMod.PING_PLAYERS::remove);
+        String expectedMessage = "Payload seamkit_testmod:blob is " + (PayloadLimits.CLIENTBOUND_MAX + 1)
+                + " bytes; the 1.20.1 clientbound limit is " + PayloadLimits.CLIENTBOUND_MAX;
+        List<MockPlayer> mocks = new ArrayList<>();
+        // The root logger sees every logger's events (all are additive), so a backend that logged the error and then
+        // rethrew it would also show the server's own "Error executing task" event carrying the same exception.
+        CapturingAppender appender = null;
+        boolean scheduled = false;
+        try {
+            appender = CapturingAppender.attachToRoot();
+            ServerPlayer player = joinMockPlayer(h.getLevel(), "seam-mock-oversize", mocks);
+            drain(mocks.get(0).channel());
+            // Both handlers run on the server thread, a tick or so later, in this order.
+            player.connection.handleCustomPayload(serverbound(Ping.TYPE.id(), PING_INDEX, SeamTestMod.OVERSIZE_NONCE,
+                    false));
+            player.connection.handleCustomPayload(serverbound(Ping.TYPE.id(), PING_INDEX, SeamTestMod.AFTER_NONCE,
+                    false));
+            MockPlayer mock = mocks.get(0);
+            CapturingAppender capture = appender;
+            h.runAfterDelay(5, () -> {
+                try {
+                    checkOversizedReply(h, capture.events(), expectedMessage, mock);
+                } finally {
+                    capture.detach();
+                    nonces.forEach(SeamTestMod.PING_PLAYERS::remove);
+                    finishMocks(mocks);
+                }
+                h.succeed();
+            });
+            scheduled = true;
+        } finally {
+            if (!scheduled) {
+                if (appender != null) {
+                    appender.detach();
+                }
+                finishMocks(mocks);
+            }
+        }
+    }
+
+    /**
+     * The checks of {@link #oversizedReplyIsLoggedAndPlayerStaysConnected}, a few ticks after the two pings: exactly
+     * one ERROR or FATAL event carries the size error (by its exception or its message), and it is the kit's ERROR
+     * event on the {@code seamkit} logger with that {@link IllegalArgumentException}; the mock is not disconnected;
+     * the test mod's namespace carried only the framed {@code after} pong, so no blob; the oversize ping recorded
+     * nothing; the mock's connection is still connected. Events of other tests do not carry the size error, so they
+     * are not looked at.
+     */
+    private static void checkOversizedReply(GameTestHelper h, List<LogEvent> severe, String expectedMessage,
+            MockPlayer mock) {
+        List<LogEvent> carrying = severe.stream().filter(event -> carries(event, expectedMessage)).toList();
+        boolean kitEvent = carrying.size() == 1 && "seamkit".equals(carrying.get(0).getLoggerName())
+                && carrying.get(0).getLevel() == org.apache.logging.log4j.Level.ERROR
+                && carrying.get(0).getThrown() instanceof IllegalArgumentException thrown
+                && expectedMessage.equals(thrown.getMessage());
+        h.assertTrue(kitEvent, "exactly one ERROR or FATAL event should carry \"" + expectedMessage
+                + "\": the kit's ERROR on the seamkit logger with that IllegalArgumentException; got "
+                + carrying.stream().map(SeamGameTests::describe).toList());
+        List<Object> received = drain(mock.channel());
+        h.assertTrue(disconnects(received).isEmpty(), "the mock should not be disconnected, got "
+                + disconnects(received));
+        List<Map.Entry<ResourceLocation, byte[]>> sent = namespacePayloads(received, SeamTestMod.MOD_ID);
+        List<Map.Entry<ResourceLocation, byte[]>> blobs = sent.stream().filter(SeamGameTests::isBlob).toList();
+        h.assertTrue(blobs.isEmpty(), "no blob should be sent, got " + blobs.size() + ": "
+                + blobs.stream().map(SeamGameTests::describePayload).toList());
+        ResourceLocation pongChannel = channelOf(Pong.TYPE.id());
+        byte[] expectedPong = pong(SeamTestMod.AFTER_NONCE, true);
+        h.assertTrue(sent.size() == 1 && sent.get(0).getKey().equals(pongChannel)
+                        && Arrays.equals(sent.get(0).getValue(), expectedPong),
+                "the test mod's namespace should carry only the pong " + pongChannel + " " + hex(expectedPong)
+                        + ", got " + sent.stream().map(SeamGameTests::describePayload).toList());
+        h.assertTrue(!SeamTestMod.PING_PLAYERS.containsKey(SeamTestMod.OVERSIZE_NONCE),
+                "the oversize ping should record nothing");
+        h.assertTrue(mock.connection().isConnected(), "the mock's connection should still be connected");
+    }
+
+    /**
+     * Whether a log event carries a text: in its formatted message, or in the message of its exception, of one of
+     * that exception's causes or of one of their suppressed exceptions.
+     */
+    private static boolean carries(LogEvent event, String text) {
+        if (event.getMessage() != null && event.getMessage().getFormattedMessage().contains(text)) {
+            return true;
+        }
+        Set<Throwable> seen = java.util.Collections.newSetFromMap(new java.util.IdentityHashMap<>());
+        List<Throwable> pending = new ArrayList<>();
+        if (event.getThrown() != null) {
+            pending.add(event.getThrown());
+        }
+        while (!pending.isEmpty()) {
+            Throwable next = pending.remove(pending.size() - 1);
+            if (!seen.add(next)) {
+                continue;
+            }
+            if (String.valueOf(next.getMessage()).contains(text)) {
+                return true;
+            }
+            if (next.getCause() != null) {
+                pending.add(next.getCause());
+            }
+            pending.addAll(Arrays.asList(next.getSuppressed()));
+        }
+        return false;
+    }
+
+    /**
+     * Whether a payload packet of the test mod's namespace is a blob: on Forge a packet on the namespace's channel
+     * whose first byte is the blob's index; on Fabric a packet on the blob's own id.
+     */
+    private static boolean isBlob(Map.Entry<ResourceLocation, byte[]> payload) {
+        if (!payload.getKey().equals(channelOf(Blob.TYPE.id()))) {
+            return false;
+        }
+        if (Services.PLATFORM.loaderName().equals("forge")) {
+            return payload.getValue().length > 0 && payload.getValue()[0] == BLOB_INDEX;
+        }
+        return true;
+    }
+
+    /** A payload packet as one short line: its channel, and its data in hex (only its start when it is long). */
+    private static String describePayload(Map.Entry<ResourceLocation, byte[]> payload) {
+        byte[] data = payload.getValue();
+        if (data.length <= 64) {
+            return payload.getKey() + " " + hex(data);
+        }
+        return payload.getKey() + " " + data.length + " bytes, starting " + hex(Arrays.copyOf(data, 16));
+    }
+
+    /** A log event as one line: logger, level, message and thrown exception. */
+    private static String describe(LogEvent event) {
+        Throwable thrown = event.getThrown();
+        return event.getLoggerName() + " " + event.getLevel() + " " + event.getMessage().getFormattedMessage()
+                + (thrown == null ? "" : " / " + thrown);
+    }
+
+    /**
+     * Captures every ERROR and FATAL event that reaches the root logger's configuration (every logger's, as all are
+     * additive), through Log4j core's public API, until it is detached. Events are copied, as Log4j may reuse the
+     * event it hands an appender.
+     */
+    private static final class CapturingAppender extends AbstractAppender {
+        private final List<LogEvent> events = new CopyOnWriteArrayList<>();
+        @Nullable
+        private volatile org.apache.logging.log4j.core.Logger logger;
+
+        // The four-argument constructor: Forge's compile classpath has an older Log4j core without the one that takes
+        // properties. The game runs Log4j 2.19, which still has this one (deprecated there).
+        @SuppressWarnings("deprecation")
+        private CapturingAppender() {
+            super("seamkit-gametest-capture-" + UUID.randomUUID(), null, null, true);
+        }
+
+        /** Starts an appender and adds it to the root logger; on a failure it is stopped again. */
+        static CapturingAppender attachToRoot() {
+            if (!(LogManager.getRootLogger() instanceof org.apache.logging.log4j.core.Logger core)) {
+                throw new GameTestAssertException("the root logger is not a Log4j core logger");
+            }
+            CapturingAppender appender = new CapturingAppender();
+            appender.start();
+            try {
+                core.addAppender(appender);
+            } catch (RuntimeException | Error e) {
+                appender.stop();
+                throw e;
+            }
+            appender.logger = core;
+            return appender;
+        }
+
+        @Override
+        public void append(LogEvent event) {
+            if (event.getLevel().isMoreSpecificThan(org.apache.logging.log4j.Level.ERROR)) {
+                events.add(event.toImmutable());
+            }
+        }
+
+        List<LogEvent> events() {
+            return List.copyOf(events);
+        }
+
+        /** Removes this appender from its logger and stops it; nothing the second time. */
+        void detach() {
+            org.apache.logging.log4j.core.Logger current = logger;
+            logger = null;
+            if (current != null) {
+                current.removeAppender(this);
+                stop();
+            }
+        }
+    }
+
+    /**
+     * The data of every custom payload packet whose channel is in a namespace, with its channel, in order. Each
+     * packet's data is read once.
+     */
+    private static List<Map.Entry<ResourceLocation, byte[]>> namespacePayloads(List<Object> packets,
+            String namespace) {
+        List<Map.Entry<ResourceLocation, byte[]>> found = new ArrayList<>();
+        for (Object packet : packets) {
+            if (packet instanceof ClientboundCustomPayloadPacket custom
+                    && custom.getIdentifier().getNamespace().equals(namespace)) {
+                FriendlyByteBuf data = custom.getData();
+                byte[] bytes = new byte[data.readableBytes()];
+                data.readBytes(bytes);
+                found.add(Map.entry(custom.getIdentifier(), bytes));
+            }
+        }
+        return found;
     }
 
     // R147 / R154 / R185: a packet that cannot be read (on Forge an unknown index, on Fabric a ping body the decoder

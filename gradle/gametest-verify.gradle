@@ -42,3 +42,24 @@ ext.verifyFabricGameTestRun = { Task runTask, File report ->
 ext.acceptEula = { Task runTask, File gameDir ->
     runTask.doFirst(new GameTestActions.AcceptEula(gameDir))
 }
+
+// GameTests run only on the default test-mod variant (Task 18, R253; buildSrc's seamkit.build.TestmodVariant): the
+// alt variant's extra payload shifts the Forge channel indexes SeamGameTests writes out. With any other variant, a
+// build whose task graph holds one of this module's GameTest run tasks fails as soon as the graph is ready, before
+// any task runs (compiling included).
+ext.refuseGameTestsOnTestmodVariant = { Collection<String> runTaskNames ->
+    if (project.ext.testmodVariant == 'default') {
+        return
+    }
+    def variant = project.ext.testmodVariant
+    def modulePath = project.path
+    def names = runTaskNames as Set
+    gradle.taskGraph.whenReady { graph ->
+        def refused = graph.allTasks.findAll { it.project.path == modulePath && names.contains(it.name) }
+        if (!refused.isEmpty()) {
+            throw new GradleException("GameTests run only on the default test-mod variant, and -Ptestmod.variant="
+                    + variant + " is set (" + refused.collect { it.path }.join(', ') + "). Run them without "
+                    + "-Ptestmod.variant.")
+        }
+    }
+}

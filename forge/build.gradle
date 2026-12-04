@@ -114,6 +114,7 @@ tasks.matching { gameTestRunDirs.containsKey(it.name) }.configureEach {
     dependsOn 'checkSingleGameTestClass'
     verifyForgeGameTestRun(it, file(gameTestRunDirs[it.name]))
 }
+refuseGameTestsOnTestmodVariant(gameTestRunDirs.keySet())
 
 // Dedicated-server runs refuse to start without an accepted EULA. The directory is resolved now, not in the action.
 tasks.matching { gameTestRunDirs.containsKey(it.name) || it.name == 'runServer' }.configureEach {
@@ -151,6 +152,8 @@ def testmodJar = tasks.register('testmodJar', Jar) {
     description = 'Builds the test mod jar with dev names (reobfTestmodJar then remaps it to SRG names).'
     from(sourceSets.testmod.output)
     archiveBaseName = 'seamkit_testmod-forge'
+    // R253: the alt variant's jars are named ...-alt.jar, next to the default ones.
+    archiveClassifier = testmodVariantClassifier
     destinationDirectory = layout.buildDirectory.dir('testmod-devlibs')
     manifest.attributes(['Automatic-Module-Name': 'io.github.livingtablectrl.seamkit.testmod'])
 }
@@ -159,6 +162,7 @@ def reobfTestmodJar = tasks.register('reobfTestmodJar', net.neoforged.moddevgrad
     description = 'Remaps the test mod jar to SRG names, into build/testmod-libs.'
     input = testmodJar.flatMap { it.archiveFile }
     archiveBaseName = 'seamkit_testmod-forge'
+    archiveClassifier = testmodVariantClassifier
     destinationDirectory = layout.buildDirectory.dir('testmod-libs')
     libraries.from(sourceSets.testmod.compileClasspath)
     obfuscation.configureNamedToSrgOperation(remapOperation)
@@ -253,4 +257,51 @@ tasks.register('silentCheck', seamkit.build.SilentCheckTask) {
     javaLauncher = silentcheckJava
     workDir = layout.buildDirectory.dir('silentcheck')
     baseDirectory = rootProject.layout.projectDirectory
+}
+
+// ---- Network compatibility tests (Task 18; CLAUDE.md "Network compatibility") ----
+// CI's compat jobs (.github/workflows/build.yml) run a real client against a real installed Forge server (the
+// silentCheck template) per case. The jars they need come from compatJars below.
+
+// The bystander mod (R257): a tiny mod that does not use the kit, for the case where a vanilla client joins a server
+// with the kit and a mod that does not use it. Its own source set, which sees Minecraft and Forge but never the kit.
+// It logs one line and registers nothing.
+sourceSets {
+    bystander
+}
+legacyForge.addModdingDependenciesTo(sourceSets.bystander)
+// check compiles it (nothing is built into a jar or run), so a compile break in it fails build.
+tasks.named('check') { dependsOn 'bystanderClasses' }
+
+// The bystander as a production jar, built only on request like the silentCheck helper (and, like it, left out of
+// verifyNoMixins in root build.gradle): dev names into build/bystander-devlibs, then SRG names into
+// build/bystander-libs.
+def bystanderJar = tasks.register('bystanderJar', Jar) {
+    group = 'build'
+    description = 'Builds the bystander mod jar with dev names (reobfBystanderJar remaps it to SRG names).'
+    from(sourceSets.bystander.output)
+    archiveBaseName = 'seamkit_bystander-forge'
+    destinationDirectory = layout.buildDirectory.dir('bystander-devlibs')
+}
+def reobfBystanderJar = tasks.register('reobfBystanderJar', net.neoforged.moddevgradle.legacyforge.tasks.RemapJar) {
+    group = 'build'
+    description = 'Remaps the bystander mod jar to SRG names, into build/bystander-libs.'
+    input = bystanderJar.flatMap { it.archiveFile }
+    archiveBaseName = 'seamkit_bystander-forge'
+    destinationDirectory = layout.buildDirectory.dir('bystander-libs')
+    libraries.from(sourceSets.bystander.compileClasspath)
+    obfuscation.configureNamedToSrgOperation(remapOperation)
+}
+bystanderJar.configure { finalizedBy(reobfBystanderJar) }
+
+// ./gradlew :forge:compatJars (R258) copies into build/compat-jars the kit's production jar, the test-mod jar of the
+// chosen variant (-Ptestmod.variant; the alt one is named ...-alt.jar) and the bystander jar. CI runs it once per
+// variant into the same folder. Not part of check or build.
+tasks.register('compatJars', Copy) {
+    group = 'verification'
+    description = 'Copies the jars of the network compatibility tests into build/compat-jars.'
+    from(tasks.named('reobfJar').flatMap { it.archiveFile })
+    from(reobfTestmodJar.flatMap { it.archiveFile })
+    from(reobfBystanderJar.flatMap { it.archiveFile })
+    into(layout.buildDirectory.dir('compat-jars'))
 }

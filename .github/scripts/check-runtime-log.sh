@@ -2,14 +2,16 @@
 # Checks the game log of one of CI's runtime jobs (.github/workflows/build.yml: runtime-forge, runtime-fabric,
 # runtime-neoforge). The test mod's client logs one SEAMKIT_PINGPONG_OK line per pong it handled, or a
 # SEAMKIT_PINGPONG_BAD line instead (SeamTestModClient). This script fails if any BAD line is there, or if the pong of
-# the client's join ping (nonce ci) or the server's join pong (nonce join) has no OK line with both flags true.
+# the client's join ping (nonce ci), the server's join pong (nonce join) or the pong of the ping the client sends after
+# the oversize one (nonce after, Task 18) has no OK line with both flags true. It does not check the size error the
+# oversize ping causes on the server: these jobs stay a round-trip test (Task 18 R254).
 #
 # Usage: check-runtime-log.sh <log>
 set -euo pipefail
 
 # The expected line, written once: %s is the nonce. A line passes if it ends with exactly this (a trailing \r too).
 readonly EXPECTED_FORMAT='SEAMKIT_PINGPONG_OK nonce=%s serverMain=true clientMain=true'
-readonly NONCES=(ci join)
+readonly NONCES=(ci join after)
 readonly BAD_MARK='SEAMKIT_PINGPONG_BAD'
 
 if [ "$#" -ne 1 ]; then

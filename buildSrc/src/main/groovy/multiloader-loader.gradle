@@ -43,9 +43,14 @@ tasks.named('sourcesJar', Jar) {
     from(configurations.commonResources)
 }
 
-// The test mod: common's testmod sources are compiled once per loader, next to the loader's own testmod sources.
+// The test mod: common's testmod sources are compiled once per loader, next to the loader's own testmod sources,
+// with the chosen variant's source tree (-Ptestmod.variant, see buildSrc's seamkit.build.TestmodVariant).
+ext.testmodVariant = seamkit.build.TestmodVariant.of(project)
+ext.testmodVariantClassifier = seamkit.build.TestmodVariant.classifier(testmodVariant)
 sourceSets {
-    testmod
+    testmod {
+        java.srcDir(seamkit.build.TestmodVariant.sourceDir(project, testmodVariant))
+    }
 }
 
 configurations {

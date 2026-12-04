@@ -1,0 +1,18 @@
+{
+    "schemaVersion": 1,
+    "id": "seamkit_bystander",
+    "version": "0.1.0",
+    "name": "Bystander Test Mod",
+    "description": "A mod that does not use the kit, for the network compatibility tests. Test helper, never shipped.",
+    "license": "MIT",
+    "environment": "*",
+    "entrypoints": {
+        "main": [
+            "io.github.livingtablectrl.seamkit.bystander.fabric.SeamBystanderFabric"
+        ]
+    },
+    "depends": {
+        "fabricloader": "*",
+        "minecraft": "1.20.1"
+    }
+}

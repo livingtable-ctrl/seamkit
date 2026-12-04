@@ -26,8 +26,8 @@ required test fails.
 CI's runtime jobs (`runtime-forge`, `runtime-fabric`, `runtime-neoforge`) launch a real client on Forge, Fabric and
 NeoForge 1.20.1 with [`headlesshq/mc-runtime-test`](https://github.com/headlesshq/mc-runtime-test), with the kit
 and the test mod, and join a singleplayer world. They fail unless the game log shows
-`SEAMKIT_PINGPONG_OK nonce=ci serverMain=true clientMain=true` and the same line for `nonce=join`. They run only in
-CI; locally, `./gradlew :forge:testmodJar :fabric:remapTestmodJar` builds the test-mod jars they use.
+`SEAMKIT_PINGPONG_OK nonce=ci serverMain=true clientMain=true` and the same line for `nonce=join` and `nonce=after`.
+They run only in CI; locally, `./gradlew :forge:testmodJar :fabric:remapTestmodJar` builds the test-mod jars they use.
 
 ```
 ./gradlew :forge:silentCheck :fabric:silentCheck
@@ -51,16 +51,42 @@ and `clean` leaves alone. `-Pseamkit.plantEagerRegistration` compiles a planted 
 `silentCheck` must then fail (CI checks this with `.github/scripts/check-silent-planted.sh`); never publish a build
 made with it, the publish tasks refuse.
 
+## Network compatibility tests
+
+CI's `compat` jobs run a real 1.20.1 client (HeadlessMC, through `mc-runtime-test` without its harness mod) against a
+real installed dedicated server (`silentCheck`'s template) on Forge 47.1.3 and on Fabric Loader 0.20.1 with Fabric
+API 0.92.6, ten jobs in all. `.github/scripts/compat-server.sh` starts the server and a watchdog that ends clients
+which never quit by themselves; `.github/scripts/check-compat-log.sh` then checks both logs. The jars come from
+`./gradlew :forge:compatJars :fabric:compatJars` (into `<loader>/build/compat-jars/`), once as they are and once
+with `-Ptestmod.variant=alt`, which builds the test mod with one more payload (`seamkit_testmod:extra`) and so another
+channel version; GameTest runs refuse the alt variant.
+
+| Case | Server | Client | Passes when |
+|---|---|---|---|
+| `same` | kit, test mod | kit, test mod | the client logs both pongs (`ci`, `after`) and quits; the server logs the kit's size error for the reply to `oversize`, one byte over the 1,048,576-byte limit, and the player stays |
+| `mismatch` | kit, alt test mod | kit, test mod | the client shows "Seam Kit channel 'seamkit_testmod' version mismatch: server <alt>, client <default>. Install matching mod versions." |
+| `noclient` | kit, test mod | loader only (Fabric API on Fabric) | Fabric: the server disconnects the player with the kit's "client missing" text, with no error or stack trace. Forge: see below |
+| `vanilla` | kit, a mod that does not use it | vanilla | the player joins and is still there 20 s later; the server log has no kit line |
+| `vanilla-kit` | kit, test mod | vanilla | the server disconnects the player with the kit's "client missing" text |
+
+On Forge a client missing a kit-using mod that registers content is refused by Forge's registry check first ("Failed
+to synchronize registry data from server"), so the Forge `noclient` job checks that refusal; the kit's text shows
+when the client passes Forge's checks (a vanilla client, as in `vanilla-kit`, or a mod with no synced registry
+entries). The planted faults: on the `same` logs the `mismatch` check must fail on its clause that tells the
+cases apart (the client's disconnect line with the mismatch text), and on the `vanilla-kit` logs the `vanilla` check
+must fail on its join-and-stay clause (Forge: the player lost the connection before the watchdog's kill; Fabric: the
+player never joined); the clauses that fail on any such logs do not count. The GameTest
+`oversizedReplyIsLoggedAndPlayerStaysConnected` covers the oversized reply on both loaders. Not tested: NeoForge as
+a server or client in these cases; a client with the kit but not the test mod; an oversized payload from a real
+client (the client uses the same unit-tested limit check); `optional()` payloads to a real client without them (the
+GameTests cover them with mock players); servers other than the installed Forge 47.1.3 and Fabric 0.20.1 with Fabric
+API 0.92.6.
+
 ## Release checklist
 
 - Manual: with Sinytra Connector and the Fabric build of Seam Kit installed next to Forge, the game must stop at
   startup with "seamkit-fabric is running under Sinytra Connector next to Forge; install only the Forge build of
   Seam Kit (seamkit-forge)." There is no automated test for this.
-- Manual, until Task 18 automates it, on both loaders (run it on Forge, then on Fabric): build the test mod
-  twice, the second time with one extra payload registered in `SeamTestMod`. A client with one build joining a
-  server of the same loader with the other must be disconnected with "Seam Kit channel 'seamkit_testmod'
-  version mismatch: server <version>, client <version>. Install matching mod versions.", naming both channel
-  versions.
 
 ## Build skeleton
 

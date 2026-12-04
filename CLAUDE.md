@@ -57,6 +57,8 @@ Each module also has a `testmod` source set: the test mod `seamkit_testmod`.
 | Silent-when-unused check on real installed Forge and Fabric servers (the first run installs them into `.gradle/seamkit-silentcheck/`; report: `<loader>/build/silentcheck/report.txt`) | `./gradlew :forge:silentCheck :fabric:silentCheck` |
 | Its planted fault (must FAIL on the planted item, channel and log line; never publish with it) | `./gradlew :forge:silentCheck -Pseamkit.plantEagerRegistration` (same for `:fabric`) |
 | Its false-pass guard (must FAIL with `guard: with loaded.txt is seamkit=false`) | `./gradlew :forge:silentCheck -Pseamkit.silentcheck.omitKit` (same for `:fabric`) |
+| Network compatibility cases (CI only: jobs `compat-jars-<loader>` and the `compat` matrix, a real client joining a real installed server; see README) | local pieces: `./gradlew :forge:compatJars :fabric:compatJars`, then the same with `-Ptestmod.variant=alt` (adds the `-alt` test-mod jar) |
+| Their log check, on saved logs | `bash .github/scripts/check-compat-log.sh <case> <server-log> <client-log> <client-outcome> <watchdog-file> <loader>` (needs gawk) |
 
 **Toolchain:**
 

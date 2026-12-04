@@ -101,6 +101,7 @@ tasks.matching { gameTestRunDirs.containsKey(it.name) }.configureEach {
     def reportName = it.name == 'runGametest' ? 'gametest-report.xml' : 'coexistence-gametest-report.xml'
     verifyFabricGameTestRun(it, layout.buildDirectory.file(reportName).get().asFile)
 }
+refuseGameTestsOnTestmodVariant(gameTestRunDirs.keySet())
 
 // Dedicated-server runs refuse to start without an accepted EULA. The directory is resolved now, not in the action.
 tasks.matching { gameTestRunDirs.containsKey(it.name) || it.name == 'runServer' }.configureEach {
@@ -138,15 +139,20 @@ def testmodJar = tasks.register('testmodJar', Jar) {
     description = 'Builds the test mod jar with dev names (remapTestmodJar remaps it to intermediary names).'
     from(sourceSets.testmod.output)
     archiveBaseName = 'seamkit_testmod-fabric'
+    // R253: the alt variant's jars are named ...-alt.jar, next to the default ones.
+    archiveClassifier = testmodVariantClassifier
     destinationDirectory = layout.buildDirectory.dir('testmod-devlibs')
 }
-tasks.register('remapTestmodJar', net.fabricmc.loom.task.RemapJarTask) {
+def remapTestmodJar = tasks.register('remapTestmodJar', net.fabricmc.loom.task.RemapJarTask) {
     group = 'build'
     description = 'Remaps the test mod jar to intermediary names, into build/testmod-libs.'
     inputFile = testmodJar.flatMap { it.archiveFile }
     archiveBaseName = 'seamkit_testmod-fabric'
+    archiveClassifier = testmodVariantClassifier
     destinationDirectory = layout.buildDirectory.dir('testmod-libs')
     classpath.from(sourceSets.testmod.compileClasspath)
+    // Like remapJar below: each remap starts from no jar, so no entry of an earlier build survives.
+    doFirst { Task task -> java.nio.file.Files.deleteIfExists(task.archiveFile.get().asFile.toPath()) }
 }
 
 // ---- silentCheck (Task 15; CLAUDE.md "Silent-when-unused check") ----
@@ -266,4 +272,56 @@ tasks.register('silentCheck', seamkit.build.SilentCheckTask) {
     javaLauncher = silentcheckJava
     workDir = layout.buildDirectory.dir('silentcheck')
     baseDirectory = rootProject.layout.projectDirectory
+}
+
+// ---- Network compatibility tests (Task 18; CLAUDE.md "Network compatibility") ----
+// CI's compat jobs (.github/workflows/build.yml) run a real client against a real installed Fabric server (the
+// silentCheck template) per case. The jars they need come from compatJars below.
+
+// The bystander mod (R257): a tiny mod that does not use the kit, for the case where a vanilla client joins a server
+// with the kit and a mod that does not use it. Its own source set, which sees Minecraft, Fabric Loader and Fabric API
+// (the same configurations as the silentCheck helper above) but never the kit. It logs one line and registers nothing.
+sourceSets {
+    bystander
+}
+// check compiles it (nothing is built into a jar or run), so a compile break in it fails build.
+tasks.named('check') { dependsOn 'bystanderClasses' }
+configurations.matching { silentcheckParents.contains(it.name) }.configureEach { parent ->
+    configurations.bystanderCompileClasspath.extendsFrom(parent)
+}
+
+// The bystander as a production jar, built only on request like the silentCheck helper (and, like it, left out of
+// verifyNoMixins in root build.gradle): dev names into build/bystander-devlibs, then intermediary names into
+// build/bystander-libs.
+def bystanderJar = tasks.register('bystanderJar', Jar) {
+    group = 'build'
+    description = 'Builds the bystander mod jar with dev names (remapBystanderJar remaps it to intermediary names).'
+    from(sourceSets.bystander.output)
+    archiveBaseName = 'seamkit_bystander-fabric'
+    destinationDirectory = layout.buildDirectory.dir('bystander-devlibs')
+}
+def remapBystanderJar = tasks.register('remapBystanderJar', net.fabricmc.loom.task.RemapJarTask) {
+    group = 'build'
+    description = 'Remaps the bystander mod jar to intermediary names, into build/bystander-libs.'
+    inputFile = bystanderJar.flatMap { it.archiveFile }
+    archiveBaseName = 'seamkit_bystander-fabric'
+    destinationDirectory = layout.buildDirectory.dir('bystander-libs')
+    classpath.from(sourceSets.bystander.compileClasspath)
+    // Like remapTestmodJar: each remap starts from no jar, so no entry of an earlier build survives.
+    doFirst { Task task -> java.nio.file.Files.deleteIfExists(task.archiveFile.get().asFile.toPath()) }
+}
+bystanderJar.configure { finalizedBy(remapBystanderJar) }
+
+// ./gradlew :fabric:compatJars (R258) copies into build/compat-jars the kit's production jar, the test-mod jar of the
+// chosen variant (-Ptestmod.variant; the alt one is named ...-alt.jar), the bystander jar and the Fabric API jar the
+// Fabric servers need (from Maven, as silentCheck gets it). CI runs it once per variant into the same folder. Not
+// part of check or build.
+tasks.register('compatJars', Copy) {
+    group = 'verification'
+    description = 'Copies the jars of the network compatibility tests into build/compat-jars.'
+    from(tasks.named('remapJar').flatMap { it.archiveFile })
+    from(remapTestmodJar.flatMap { it.archiveFile })
+    from(remapBystanderJar.flatMap { it.archiveFile })
+    from(silentcheckFabricApi)
+    into(layout.buildDirectory.dir('compat-jars'))
 }

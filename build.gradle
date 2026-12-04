@@ -11,12 +11,13 @@ plugins {
 // it stays scanned even if a plugin update made its task something other than an archive task: a renamed or removed
 // task fails the build here. The scanner's ASM comes from the configuration below and runs in an isolated worker
 // class loader (see VerifyNoMixinsTask).
-// The exceptions: the test-mod jar tasks (Task 12) and the silentCheck helper-mod jar tasks (Task 15), in forge/ and
-// fabric/build.gradle. Neither mod is ever shipped, and their jars are built only on request (CI's runtime jobs,
-// silentCheck); scanning them would make `build` build them.
+// The exceptions: the test-mod jar tasks (Task 12), the silentCheck helper-mod jar tasks (Task 15) and the bystander
+// mod jar tasks (Task 18), in forge/ and fabric/build.gradle. None of these mods is ever shipped, and their jars are
+// built only on request (CI's runtime and compat jobs, silentCheck); scanning them would make `build` build them.
 def shippedJarTasks = [forge: 'reobfJar', fabric: 'remapJar', common: 'reobfJar']
 def unshippedJarTasks = ['testmodJar', 'reobfTestmodJar', 'remapTestmodJar',
-        'silentcheckJar', 'reobfSilentcheckJar', 'remapSilentcheckJar'] as Set
+        'silentcheckJar', 'reobfSilentcheckJar', 'remapSilentcheckJar',
+        'bystanderJar', 'reobfBystanderJar', 'remapBystanderJar'] as Set
 configure(shippedJarTasks.keySet().collect { project(":${it}") }) { module ->
     configurations {
         noMixinScanner {
