@@ -47,6 +47,8 @@ import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestBatch;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.Tag;
 import net.minecraft.network.Connection;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
@@ -706,6 +708,35 @@ public class SeamGameTests {
                         "the logged-out mock should no longer track the other pig"))
                 .thenExecute(kept::discard)
                 .thenSucceed();
+    }
+
+    // Task 17: a component and an unknown id on a stack in a chest survive the chest's save and a load elsewhere.
+    @GameTest(template = "empty")
+    public static void componentSurvivesSaveReload(GameTestHelper h) {
+        BlockPos first = new BlockPos(0, 1, 0);
+        BlockPos second = new BlockPos(2, 1, 2);
+        Note note = new Note("saved", 4);
+        ItemStack stack = new ItemStack(SeamTestMod.NOTE_BLOCK_ITEM.get());
+        Components.set(stack, SeamTestMod.NOTE, note);
+        stack.getTag().getCompound("seamkit:components").put("gone_mod:x", IntTag.valueOf(5));
+        h.setBlock(first, Blocks.CHEST);
+        ChestBlockEntity chest = (ChestBlockEntity) h.getBlockEntity(first);
+        chest.setItem(0, stack);
+        CompoundTag saved = chest.saveWithoutMetadata();
+        CompoundTag savedComps = saved.getList("Items", Tag.TAG_COMPOUND).getCompound(0)
+                .getCompound("tag").getCompound("seamkit:components");
+        h.assertTrue(savedComps.contains(SeamTestMod.NOTE.id().toString()),
+                "the chest save should hold the note under seamkit:components: " + saved);
+        h.setBlock(second, Blocks.CHEST);
+        ChestBlockEntity fresh = (ChestBlockEntity) h.getBlockEntity(second);
+        fresh.load(saved);
+        ItemStack back = fresh.getItem(0);
+        h.assertTrue(note.equals(Components.get(back, SeamTestMod.NOTE)),
+                "the note did not survive the chest save and reload: " + back.getTag());
+        CompoundTag tag = back.getTag();
+        h.assertTrue(tag != null && IntTag.valueOf(5).equals(tag.getCompound("seamkit:components").get("gone_mod:x")),
+                "the unknown id gone_mod:x did not survive the chest save and reload: " + tag);
+        h.succeed();
     }
 
     /**
