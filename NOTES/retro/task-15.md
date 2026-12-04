@@ -12,3 +12,4 @@ RETRO task-15 (silent-when-unused comparison: silentCheck)
 - Run the setup without the kit twice before trusting the comparison. The flaky lines only show up there.
 - A comparison with real servers needs a guard showing the kit actually loaded in the run that has it. Prove that guard with a switch that leaves the kit out.
 - On Windows a killed process can keep its redirected console file locked for a moment. Tests that delete it must retry.
+- headlesshq/mc-runtime-test 5.0.0 apt-installs its xvfb drivers without `apt-get update`. A stale runner list then fetched a removed package (404, exit 100) before the game started. The runtime jobs now run `sudo apt-get update` first.
