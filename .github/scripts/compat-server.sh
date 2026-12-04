@@ -158,10 +158,17 @@ start() {
     cp -R "$template/." "$COMPAT/server/"
     rm -f "$COMPAT/server/.seamkit-template-complete"
     printf 'eula=true\n' > "$COMPAT/server/eula.txt"
-    # buildSrc SilentServerSetup.SERVER_PROPERTIES, with a fixed port instead of server-port=0.
+    # buildSrc SilentServerSetup.SERVER_PROPERTIES, with a fixed port instead of server-port=0, and with explicit
+    # flat-world layers: with level-type flat and no generator-settings, 1.20.1 logs
+    # "[main/ERROR]: No key layers in MapLike[{}]" at startup (CI run 47290628702) before it falls back to its default
+    # flat world, and the noclient case refuses every ERROR line in the server log. The layers are that same default
+    # (bedrock, 2 dirt, grass block, plains), so the world does not change.
+    local flat_settings='{"layers":[{"block":"minecraft:bedrock","height":1},{"block":"minecraft:dirt","height":2},'
+    flat_settings+='{"block":"minecraft:grass_block","height":1}],"biome":"minecraft:plains"}'
     printf '%s\n' \
         'online-mode=false' \
         'level-type=minecraft\:flat' \
+        "generator-settings=$flat_settings" \
         'level-seed=seamkit' \
         'generate-structures=false' \
         'spawn-protection=0' \
