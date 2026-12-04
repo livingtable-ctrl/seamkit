@@ -5,6 +5,9 @@ plugins {
 
 sourceSets {
     testmod
+    // API-shape compile test (Task 16): copies of real 1.21 call sites, compiled against the kit only.
+    // Nothing from this source set is packaged, published or run.
+    apishape
 }
 
 legacyForge {
@@ -14,10 +17,18 @@ legacyForge {
         mappingsVersion = parchment_version
     }
     addModdingDependenciesTo(sourceSets.testmod)
+    addModdingDependenciesTo(sourceSets.apishape)
 }
 
 dependencies {
     testmodImplementation sourceSets.main.output
+    apishapeImplementation sourceSets.main.output
+}
+
+// `check` (and so `build`) compiles the API-shape copies: a kit API change that breaks 1.21-style calling code
+// fails the build.
+tasks.named('check') {
+    dependsOn tasks.named('compileApishapeJava')
 }
 
 configurations {

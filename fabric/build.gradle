@@ -108,6 +108,9 @@ tasks.matching { gameTestRunDirs.containsKey(it.name) || it.name == 'runServer' 
 }
 
 test {
+    inputs.dir(rootProject.file('common/src/apishape'))
+            .withPropertyName('apishapeSources')
+            .withPathSensitivity(PathSensitivity.RELATIVE)
     useJUnitPlatform {
         // Benchmarks only run on request:
         // ./gradlew :fabric:test -PincludeBenchmarks --tests "*ComponentDecodeBenchmarkTest"

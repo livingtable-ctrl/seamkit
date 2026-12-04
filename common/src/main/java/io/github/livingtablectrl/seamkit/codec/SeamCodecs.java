@@ -1,19 +1,25 @@
 package io.github.livingtablectrl.seamkit.codec;
 
+import io.netty.buffer.ByteBuf;
 import io.netty.handler.codec.DecoderException;
 import io.netty.handler.codec.EncoderException;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.registries.BuiltInRegistries;
+import net.minecraft.core.registries.Registries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.network.chat.Component;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 
 /**
  * Codecs that 1.21 keeps as static fields on vanilla classes ({@code ItemStack.STREAM_CODEC},
- * {@code ItemStack.OPTIONAL_STREAM_CODEC}, {@code ComponentSerialization.STREAM_CODEC}). Seam Kit cannot add fields to
- * vanilla classes, so they live here.
+ * {@code ItemStack.OPTIONAL_STREAM_CODEC}, {@code ComponentSerialization.STREAM_CODEC}, {@code BlockPos.STREAM_CODEC},
+ * {@code GlobalPos.STREAM_CODEC}). Seam Kit cannot add fields to vanilla classes, so they live here.
  *
  * <p>Item stacks are written as a var-int count (0 means empty), a var-int item id, then the nullable full item tag
  * ({@link ItemStack#getTag()}). Malformed input throws {@link DecoderException}.
@@ -74,7 +80,46 @@ public final class SeamCodecs {
                 return component;
             });
 
+    /**
+     * A block position packed into one long ({@link BlockPos#asLong()}), as 1.21's {@code BlockPos.STREAM_CODEC} and
+     * vanilla 1.20.1's {@code FriendlyByteBuf#writeBlockPos}. Every long decodes to a position; fewer than 8 readable
+     * bytes throw {@link DecoderException}.
+     */
+    public static final StreamCodec<ByteBuf, BlockPos> BLOCK_POS = StreamCodec.of(
+            (buf, pos) -> buf.writeLong(pos.asLong()),
+            buf -> BlockPos.of(ByteBufCodecs.decoding("block position", buf::readLong)));
+
+    /**
+     * A dimension and a position, as 1.21's {@code GlobalPos.STREAM_CODEC}: the dimension id as a UTF-8 string (see
+     * {@link ByteBufCodecs#STRING_UTF8}), then the position as {@link #BLOCK_POS}. A dimension id that is not a valid
+     * resource location throws {@link DecoderException}, whose message shows only the first 64 characters of it. The
+     * dimension need not exist. A null dimension or position throws {@link EncoderException} before anything is
+     * written.
+     */
+    public static final StreamCodec<ByteBuf, GlobalPos> GLOBAL_POS = StreamCodec.of(
+            (buf, pos) -> {
+                if (pos.dimension() == null || pos.pos() == null) {
+                    throw new EncoderException("Cannot encode a global position with a null dimension or position");
+                }
+                ByteBufCodecs.STRING_UTF8.encode(buf, pos.dimension().location().toString());
+                BLOCK_POS.encode(buf, pos.pos());
+            },
+            buf -> {
+                String text = ByteBufCodecs.STRING_UTF8.decode(buf);
+                ResourceLocation id = ResourceLocation.tryParse(text);
+                if (id == null) {
+                    // The id is client input of up to 32767 characters; echo only its start.
+                    throw new DecoderException("Invalid dimension id: " + abbreviate(text));
+                }
+                return GlobalPos.of(ResourceKey.create(Registries.DIMENSION, id), BLOCK_POS.decode(buf));
+            });
+
     private SeamCodecs() {}
+
+    /** The text cut to its first 64 characters, so an error message never echoes long client input in full. */
+    private static String abbreviate(String text) {
+        return text.length() <= 64 ? text : text.substring(0, 64) + "...";
+    }
 
     // Forge deprecates the vanilla registries in favour of ForgeRegistries, which loader-neutral common code
     // cannot use.

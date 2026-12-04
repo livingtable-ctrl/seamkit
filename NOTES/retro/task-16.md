@@ -1,0 +1,36 @@
+RETRO task-16 (API-shape compile test: Bibliocraft Legacy 1.21.1 call sites compiled against the kit)
+
+- Compile the real call sites before writing any gate: the first compile found five kit gaps (Supplier overloads, `BlockPos`/`GlobalPos`/`Style` stream codecs, `ByteBufCodecs.either`) that reading the plan did not.
+- NeoForge 21.1 mods call components through `DeferredHolder` fields, so a kit API that takes only the type does not compile against real code; check the field types of the first real user, not 1.21 vanilla's signatures.
+- Adding an overload can defeat a "renamed method" planted fault: renaming one `Components.get` left the `Supplier` form, which the copies use. Rename every overload, and make the fault count its matches.
+- Split vanilla, DataFixerUpper and NeoForge-only gaps from kit gaps in `api-differences.md`; the kit cannot fix the first kind, but a port still needs the 1.20.1 equivalent.
+- A fidelity script (copy equals source apart from imports and marked lines) is cheaper and stricter than reviewing copies by eye, and it caught hand-typed excerpt lines.
+- `org.jetbrains.annotations` is compile-only in the mod modules, so a `javax.tools` compile in a unit test needs a source stand-in for `@Nullable`.
+- DataFixerUpper 6 (1.20.1) lacks `Codec.string(min, max)` and bounded list codecs; `ExtraCodecs.sizeLimitedString` and `ExtraCodecs.validate` stand in.
+- A stand-in codec must match 1.21's refusals as well as its round trip: 1.21's style codec refuses `open_file`, so the kit's must too.
+- 1.20.1's `SimpleContainer` has no `getItems()`; compile a container copy early, because vanilla gaps surface only at compile time.
+- Heredoc-fed `node -` scripts lost one level of backslashes in regex literals here; write gate-editing scripts to a file instead.
+- 1.20.1's `Style.equals` compares `isBold()` and the like, so an explicit `false` equals an unset flag; compare styles by their JSON too, or a dropped `false` passes.
+- A refusal check on a nested type (click events) must walk every place it can nest (hover text, siblings, translation arguments, entity names), in both directions.
+- 1.20.1's JSON readers take an NBT byte `1` as `false`; any JSON-backed codec used with `NbtOps` must turn numbers under boolean keys back into booleans.
+- A lambda in a static field initializer cannot use a static constant declared further down (illegal forward reference); declare it first.
+- Do not run Gradle while a background ledger runs, and stop a stale ledger run before editing its ledger: it writes evidence back into the file.
+- A planted rename of a kit method must also rename the kit's own callers, or the kit's own compile fails first and the API-shape compile never runs; assert the kit compiled and the copies did not.
+- A refusal check that walks objects on encode and JSON on decode drifts apart (selector and NBT separators were missed on encode); serialize first and run one JSON walk both ways.
+- 1.20.1's JSON writer leaves out a null click value or null hover contents (Gson skips nulls even in `toJsonTree`), and the reader then drops the whole event; check for the missing key, not for a JSON null, and do not trust a reviewer's mechanism without a failing test first.
+- Recursive walks over JSON a client sends need a depth cap before they recurse; use 256, not NBT's 512, so a stored style leaves room under NBT's limit for the tags around it.
+- Copy headers are kit text, so they follow the 120-character line rule even though the copied bodies stay verbatim.
+- Bash loops over `grep -l` output split on the spaces in this repo's folder path; read file lists line by line.
+- A depth cap on JSON does not cover strings parsed again inside it: SNBT in an item tag has no depth limit, so catch `StackOverflowError` around every vanilla parse and write of client data.
+- A depth boundary test must hit the limit exactly; a chain that grows two levels at a time reaches only every other depth, so use a second chain of the other parity.
+- Check a hover item tag with `TagParser` before vanilla's reader runs, so a refused tag logs nothing; check `show_text` directly, since vanilla's reader re-reads every nested hover text once per enclosing level.
+- JSON text kept as a string inside SNBT (a legacy entity name) is invisible to a walk over the outer JSON: parse and walk it too, and end decoding with an encode check so decode accepts only what encode accepts.
+- Under Fabric's JUnit launcher, vanilla's loggers live in the log4j context of the app class loader, not the test's; capture through `LogManager.getContext(LogUtils.class.getClassLoader(), false)`, and prove the capture with a positive control.
+- 1.20.1's legacy `show_item` reader builds the item stack (`ItemStack.of`: the item's tag check, Forge's capabilities and `isDamageable`), while the contents reader is lazy; read client hover JSON only in the contents form, and decide emptiness from `HoverEvent.serialize()`, never `getItemStack()`.
+- A player head's profile lookup is observable in a unit test: install a recording `GameProfileCache` with `SkullBlockEntity.setup` and clear it after; with no cache installed, the tag check rewrites the tag at once instead, so prove the recorder with a positive control.
+- A rewrite that runs only after a refusal walk has already refused every case it could change is unobservable to tests; put the refusal after the rewritten read, so a planted fault that drops the rewrite is caught.
+- Judging a planted fault by "FAILED" in the log counts compile errors and empty `--tests` filters as caught; judge by Gradle's "N tests completed, M failed" and the class's JUnit XML, and run a compile-error and an empty-filter control.
+- Doubled backslashes in shell commands arrived single here (a quoted heredoc, a single-quoted perl argument); build backslashes with `chr(92)` or edit with the Edit tool, and check the bytes.
+- A stand-in built on a lenient vanilla reader (1.21's style codec over 1.20.1's JSON text reader) kept drawing new Medium findings for rounds; agree in advance when such a stand-in moves to its own task, and point the shape copy at the nearest vanilla 1.20.1 equivalent meanwhile.
+- Give every coverage item its own planted control: one control that removed three items at once hid two regexes that matched a renamed identifier by its prefix (`implements SeamImplicitComponentsX`); end identifier patterns with a word boundary.
+- A fault run needs a baseline control (an unchanged export over every test class the faults use, which must pass), or a test that fails without any fault makes every fault look caught.

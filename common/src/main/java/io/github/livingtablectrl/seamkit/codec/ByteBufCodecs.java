@@ -1,5 +1,6 @@
 package io.github.livingtablectrl.seamkit.codec;
 
+import com.mojang.datafixers.util.Either;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
 import io.netty.buffer.ByteBuf;
@@ -12,6 +13,7 @@ import java.util.ArrayList;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.function.IntFunction;
 import java.util.function.Supplier;
@@ -285,6 +287,53 @@ public final class ByteBufCodecs {
                 } else {
                     buf.writeBoolean(false);
                 }
+            }
+        };
+    }
+
+    /**
+     * A codec for an {@link Either}, as 1.21's {@code ByteBufCodecs.either}: a boolean ({@code true} for a left
+     * value), then the value with the codec for its side. A null {@code Either}, or one holding null, throws
+     * {@link EncoderException} before anything is written.
+     *
+     * @param left the codec for a left value
+     * @param right the codec for a right value
+     * @param <B> the buffer type
+     * @param <L> the left type
+     * @param <R> the right type
+     * @return the codec
+     */
+    public static <B extends ByteBuf, L, R> StreamCodec<B, Either<L, R>> either(
+            StreamCodec<? super B, L> left, StreamCodec<? super B, R> right) {
+        Objects.requireNonNull(left, "left");
+        Objects.requireNonNull(right, "right");
+        return new StreamCodec<B, Either<L, R>>() {
+            @Override
+            public Either<L, R> decode(B buf) {
+                return readFlag(buf) ? Either.left(left.decode(buf)) : Either.right(right.decode(buf));
+            }
+
+            @Override
+            public void encode(B buf, Either<L, R> value) {
+                // Checked before anything is written; DFU allows Either.left(null), which no codec can write.
+                if (value == null) {
+                    throw new EncoderException("Cannot encode a null Either");
+                }
+                value.map(l -> {
+                    if (l == null) {
+                        throw new EncoderException("Cannot encode an Either whose left value is null");
+                    }
+                    buf.writeBoolean(true);
+                    left.encode(buf, l);
+                    return null;
+                }, r -> {
+                    if (r == null) {
+                        throw new EncoderException("Cannot encode an Either whose right value is null");
+                    }
+                    buf.writeBoolean(false);
+                    right.encode(buf, r);
+                    return null;
+                });
             }
         };
     }
