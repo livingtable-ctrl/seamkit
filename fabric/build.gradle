@@ -145,3 +145,122 @@ tasks.register('remapTestmodJar', net.fabricmc.loom.task.RemapJarTask) {
     destinationDirectory = layout.buildDirectory.dir('testmod-libs')
     classpath.from(sourceSets.testmod.compileClasspath)
 }
+
+// ---- silentCheck (Task 15; CLAUDE.md "Silent-when-unused check") ----
+// ./gradlew :fabric:silentCheck boots an installed Fabric dedicated server twice, from fresh copies of one template:
+// once with only the helper mod seamkit_silentcheck and Fabric API, once with the kit's production jar (remapJar) as
+// well. The helper dumps registries, channels, commands and packs; the task compares both runs and the logs and fails
+// on any difference (seamkit.build.SilentCheckTask). Not part of check or build. The planted fault: with
+// -Pseamkit.plantEagerRegistration the kit also compiles src/planted/java, and the built fabric.mod.json gets its
+// class as a second main entrypoint, which registers at startup; silentCheck must then fail.
+def plantEagerRegistration = providers.gradleProperty('seamkit.plantEagerRegistration')
+        .map { it != 'false' }.getOrElse(false)
+def plantedEntrypoint = 'io.github.livingtablectrl.seamkit.fabric.planted.PlantedEagerRegistration'
+if (plantEagerRegistration) {
+    sourceSets.main.java.srcDir('src/planted/java')
+}
+// Declared inputs, so the next build without the flag compiles and packs the kit afresh.
+tasks.named('compileJava') { inputs.property('seamkit.plantEagerRegistration', plantEagerRegistration) }
+tasks.named('processResources', ProcessResources) {
+    inputs.property('seamkit.plantEagerRegistration', plantEagerRegistration)
+    if (plantEagerRegistration) {
+        def kitEntrypoint = '"io.github.livingtablectrl.seamkit.fabric.SeamKitFabric"'
+        filesMatching('fabric.mod.json') {
+            filter { String line ->
+                line.trim() == kitEntrypoint ? "${line},\n${line.replace(kitEntrypoint, "\"${plantedEntrypoint}\"")}"
+                        : line
+            }
+        }
+        doLast { ProcessResources task ->
+            if (!new File(task.destinationDir, 'fabric.mod.json').text.contains(plantedEntrypoint)) {
+                throw new GradleException('The planted main entrypoint was not added to fabric.mod.json.')
+            }
+        }
+    }
+}
+// Loom's remapJar writes into an existing output jar without removing its entries, so a class planted in an earlier
+// build would survive in the next one. Each remap starts from no jar.
+tasks.named('remapJar') {
+    doFirst { Task task -> java.nio.file.Files.deleteIfExists(task.archiveFile.get().asFile.toPath()) }
+}
+
+// The helper mod: its own source set, which sees Minecraft, Fabric Loader and Fabric API (the configurations Loom
+// gives main, minus main's own dependencies such as :common) but never the kit. The shared code comes from
+// common/src/silentcheck/java, compiled here (common never compiles it).
+sourceSets {
+    silentcheck {
+        java.srcDir(project(':common').file('src/silentcheck/java'))
+    }
+}
+// check compiles the helper (nothing is downloaded or run), so a compile break in it fails build.
+tasks.named('check') { dependsOn 'silentcheckClasses' }
+// Loom creates some of these late, so each is added when it appears.
+def silentcheckParents = ['minecraftNamedCompile', 'minecraftLibraries', 'minecraftClientLibraries',
+        'minecraftServerLibraries', 'loaderLibraries', 'modCompileClasspathMainMapped'] as Set
+configurations.matching { silentcheckParents.contains(it.name) }.configureEach { parent ->
+    configurations.silentcheckCompileClasspath.extendsFrom(parent)
+}
+
+// The helper as a production jar, built only on request like the test-mod jar above (and, like it, left out of
+// verifyNoMixins in root build.gradle): dev names into build/silentcheck-devlibs, then intermediary names into
+// build/silentcheck-libs.
+def silentcheckJar = tasks.register('silentcheckJar', Jar) {
+    group = 'build'
+    description = 'Builds the silentCheck helper mod jar with dev names (remapSilentcheckJar remaps it).'
+    from(sourceSets.silentcheck.output)
+    archiveBaseName = 'seamkit_silentcheck-fabric'
+    destinationDirectory = layout.buildDirectory.dir('silentcheck-devlibs')
+}
+def remapSilentcheckJar = tasks.register('remapSilentcheckJar', net.fabricmc.loom.task.RemapJarTask) {
+    group = 'build'
+    description = 'Remaps the silentCheck helper mod jar to intermediary names, into build/silentcheck-libs.'
+    inputFile = silentcheckJar.flatMap { it.archiveFile }
+    archiveBaseName = 'seamkit_silentcheck-fabric'
+    destinationDirectory = layout.buildDirectory.dir('silentcheck-libs')
+    classpath.from(sourceSets.silentcheck.compileClasspath)
+}
+
+// The Fabric server: installed once by Fabric's installer into <root>/.gradle/seamkit-silentcheck/ (kept across
+// clean), then copied for each run. Fabric API comes as its production (intermediary) jar from Maven, not remapped.
+// Every Java process runs on the Java 17 toolchain.
+def silentcheckJava = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+def fabricInstaller = configurations.detachedConfiguration(
+        dependencies.create("net.fabricmc:fabric-installer:${silentcheck_fabric_installer_version}"))
+fabricInstaller.transitive = false
+def silentcheckFabricApi = configurations.detachedConfiguration(
+        dependencies.create("net.fabricmc.fabric-api:fabric-api:${fabric_version}"))
+silentcheckFabricApi.transitive = false
+def fabricServerTemplate = rootProject.layout.projectDirectory
+        .dir(".gradle/seamkit-silentcheck/fabric-${minecraft_version}-${fabric_loader_version}"
+                + "-installer-${silentcheck_fabric_installer_version}")
+def installSilentcheckServer = tasks.register('installSilentcheckServer', seamkit.build.InstallServerTemplateTask) {
+    group = 'verification'
+    description = 'Installs the Fabric dedicated server that silentCheck runs, unless it is installed already.'
+    installer.from(fabricInstaller)
+    installerArgs = ['server', '-dir', seamkit.build.InstallServerTemplateTask.DIR, '-mcversion', minecraft_version,
+            '-loader', fabric_loader_version, '-downloadMinecraft']
+    requiredFiles = ['fabric-server-launch.jar', 'server.jar']
+    templateDir = fabricServerTemplate
+    javaLauncher = silentcheckJava
+    logFile = layout.buildDirectory.file('silentcheck/install.txt')
+    baseDirectory = rootProject.layout.projectDirectory
+}
+
+tasks.register('silentCheck', seamkit.build.SilentCheckTask) {
+    group = 'verification'
+    description = 'Fails unless a Fabric server with only Seam Kit registers exactly what one without it does.'
+    dependsOn installSilentcheckServer
+    loader = 'fabric'
+    templateDir = fabricServerTemplate
+    kitJar = tasks.named('remapJar').flatMap { it.archiveFile }
+    helperJar = remapSilentcheckJar.flatMap { it.archiveFile }
+    extraMods.from(silentcheckFabricApi)
+    // One fixed locale in both runs, so the log text is English on every machine.
+    launchArgs = ['-Xmx2G', '-Dseamkit.silentcheck=1', '-Duser.language=en', '-Duser.country=US', '-jar',
+            'fabric-server-launch.jar', 'nogui']
+    omitKit = providers.gradleProperty('seamkit.silentcheck.omitKit').map { it != 'false' }.orElse(false)
+    timeoutSeconds = 300
+    javaLauncher = silentcheckJava
+    workDir = layout.buildDirectory.dir('silentcheck')
+    baseDirectory = rootProject.layout.projectDirectory
+}

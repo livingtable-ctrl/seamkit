@@ -11,10 +11,12 @@ plugins {
 // it stays scanned even if a plugin update made its task something other than an archive task: a renamed or removed
 // task fails the build here. The scanner's ASM comes from the configuration below and runs in an isolated worker
 // class loader (see VerifyNoMixinsTask).
-// The one exception: the test-mod jar tasks (Task 12, in forge/ and fabric/build.gradle). The test mod is never
-// shipped, and its jars are built only on request for CI's runtime jobs; scanning them would make `build` build them.
+// The exceptions: the test-mod jar tasks (Task 12) and the silentCheck helper-mod jar tasks (Task 15), in forge/ and
+// fabric/build.gradle. Neither mod is ever shipped, and their jars are built only on request (CI's runtime jobs,
+// silentCheck); scanning them would make `build` build them.
 def shippedJarTasks = [forge: 'reobfJar', fabric: 'remapJar', common: 'reobfJar']
-def testmodJarTasks = ['testmodJar', 'reobfTestmodJar', 'remapTestmodJar'] as Set
+def unshippedJarTasks = ['testmodJar', 'reobfTestmodJar', 'remapTestmodJar',
+        'silentcheckJar', 'reobfSilentcheckJar', 'remapSilentcheckJar'] as Set
 configure(shippedJarTasks.keySet().collect { project(":${it}") }) { module ->
     configurations {
         noMixinScanner {
@@ -29,7 +31,7 @@ configure(shippedJarTasks.keySet().collect { project(":${it}") }) { module ->
     def verifyNoMixins = tasks.register('verifyNoMixins', VerifyNoMixinsTask) {
         group = 'verification'
         description = 'Fails if any jar this module builds has a mixin, an access transformer or widener, or a coremod.'
-        jars.from(tasks.withType(AbstractArchiveTask).matching { !testmodJarTasks.contains(it.name) })
+        jars.from(tasks.withType(AbstractArchiveTask).matching { !unshippedJarTasks.contains(it.name) })
         jars.from(tasks.named(shippedJarTasks[module.name]))
         scannerClasspath.from(configurations.noMixinScanner)
         baseDirectory = layout.projectDirectory
@@ -37,5 +39,18 @@ configure(shippedJarTasks.keySet().collect { project(":${it}") }) { module ->
     }
     plugins.withId('java') {
         tasks.named('check') { dependsOn verifyNoMixins }
+    }
+}
+
+// silentCheck's planted fault (-Pseamkit.plantEagerRegistration, Task 15) compiles test-only code into the kit's jars,
+// so no publish task may run with it: each one fails at execution, naming the flag.
+if (providers.gradleProperty('seamkit.plantEagerRegistration').map { it != 'false' }.getOrElse(false)) {
+    allprojects {
+        tasks.matching { it.name.startsWith('publish') }.configureEach {
+            doFirst {
+                throw new GradleException('-Pseamkit.plantEagerRegistration is set: the kit jars carry a planted '
+                        + 'fault (silentCheck, Task 15) and must not be published. Build again without the flag.')
+            }
+        }
     }
 }

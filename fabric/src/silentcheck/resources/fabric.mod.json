@@ -1,0 +1,19 @@
+{
+    "schemaVersion": 1,
+    "id": "seamkit_silentcheck",
+    "version": "0.1.0",
+    "name": "Seam Kit Silent Check",
+    "description": "Writes what a dedicated server registered, then stops it. Test helper, never shipped.",
+    "license": "MIT",
+    "environment": "server",
+    "entrypoints": {
+        "server": [
+            "io.github.livingtablectrl.seamkit.silentcheck.fabric.SilentCheckFabric"
+        ]
+    },
+    "depends": {
+        "fabricloader": "*",
+        "fabric-api": "*",
+        "minecraft": "1.20.1"
+    }
+}

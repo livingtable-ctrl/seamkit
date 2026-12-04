@@ -29,6 +29,28 @@ and the test mod, and join a singleplayer world. They fail unless the game log s
 `SEAMKIT_PINGPONG_OK nonce=ci serverMain=true clientMain=true` and the same line for `nonce=join`. They run only in
 CI; locally, `./gradlew :forge:testmodJar :fabric:remapTestmodJar` builds the test-mod jars they use.
 
+```
+./gradlew :forge:silentCheck :fabric:silentCheck
+```
+
+`silentCheck` checks that a dedicated server with only the kit installed has the same registries (keys, tags and tag
+members), network channels, command paths, selected packs, saved-data and config file names, and normalised log as
+one without it; the client is not covered. Per loader it boots an installed 1.20.1 dedicated server twice: once with
+only a small helper mod (plus Fabric API on Fabric), once with the kit's release jar as well. The helper writes out
+the registries, channels, command paths and packs; the task compares those, the file names under the world's `data/`
+folders and under `config/`, `defaultconfigs/` and `world/serverconfig/`, and the server log, and fails on any
+difference. Before the log is compared, timestamps and thread names are stripped, the run-directory, JDK and home
+paths are replaced by placeholders, Forge's union jar index is replaced, Fabric's mod list is dropped, timing
+numbers are replaced, and spawn-area progress lines and `Can't keep up!` lines are dropped. The one allowed
+difference is Forge's own `mod:seamkit` pack, which Forge creates for every mod file. It is allowed only while the
+kit's jar has no `data/` or `assets/` folder (so that pack is empty); on either loader, a kit jar with either folder
+fails the check. The report is `<loader>/build/silentcheck/report.txt`. It is not part of `build`, which only
+compiles the helper mod. The first run downloads and installs each server with its official installer (installed
+size on disk: Forge about 166 MB, Fabric about 49 MB) into `.gradle/seamkit-silentcheck/`, which later runs reuse
+and `clean` leaves alone. `-Pseamkit.plantEagerRegistration` compiles a planted eager registration into the kit, and
+`silentCheck` must then fail (CI checks this with `.github/scripts/check-silent-planted.sh`); never publish a build
+made with it, the publish tasks refuse.
+
 ## Release checklist
 
 - Manual: with Sinytra Connector and the Fabric build of Seam Kit installed next to Forge, the game must stop at

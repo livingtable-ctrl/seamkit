@@ -1,0 +1,24 @@
+modLoader = "javafml"
+loaderVersion = "[47,)"
+license = "MIT"
+
+[[mods]]
+modId = "seamkit_silentcheck"
+version = "0.1.0"
+displayName = "Seam Kit Silent Check"
+description = '''Writes what a dedicated server registered, then stops it. Test helper, never shipped.'''
+displayTest = "IGNORE_ALL_VERSION"
+
+[[dependencies.seamkit_silentcheck]]
+modId = "forge"
+mandatory = true
+versionRange = "[47,)"
+ordering = "NONE"
+side = "BOTH"
+
+[[dependencies.seamkit_silentcheck]]
+modId = "minecraft"
+mandatory = true
+versionRange = "[1.20.1]"
+ordering = "NONE"
+side = "BOTH"
