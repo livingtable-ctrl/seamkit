@@ -26,6 +26,57 @@ import net.minecraft.resources.ResourceLocation;
  * @param <T> the value type
  */
 public final class DataComponentType<T> {
+    /**
+     * A component type by its id, standing in for 1.21's {@code DataComponentType.CODEC}. Reading looks the id up
+     * among the types registered with {@link Components#register} and the {@link DataComponents} types; an id that
+     * does not parse, or that no type has, fails with a message naming it (only its first 64 characters). Writing a
+     * type that was never registered fails. Looking a type up registers nothing.
+     */
+    public static final Codec<DataComponentType<?>> CODEC = Codec.STRING.flatXmap(
+            text -> {
+                ResourceLocation id = ResourceLocation.tryParse(text);
+                DataComponentType<?> type = id == null ? null : ComponentRegistry.byId(id);
+                if (type == null) {
+                    // The id may come from a data file or a client; echo only its start.
+                    String message = (id == null ? "Invalid data component type id: "
+                            : "Unknown data component type: ") + abbreviate(text);
+                    return DataResult.error(() -> message);
+                }
+                return DataResult.success(type);
+            },
+            type -> {
+                ResourceLocation id = type.idOrNull();
+                return id != null ? DataResult.success(id.toString())
+                        : DataResult.error(() -> "Cannot write an unregistered data component type");
+            });
+
+    /**
+     * A component type by its id over the network, standing in for 1.21's {@code DataComponentType.STREAM_CODEC}. The
+     * id travels as a string (1.21 sends a registry index; 1.20.1 has no component registry) and is looked up as by
+     * {@link #CODEC}. Decoding an id that does not parse, or that no type has, throws {@link DecoderException}
+     * naming it (only its first 64 characters); encoding a type that was never registered throws
+     * {@link EncoderException} before anything is written.
+     */
+    public static final StreamCodec<RegistryFriendlyByteBuf, DataComponentType<?>> STREAM_CODEC = StreamCodec.of(
+            (buf, type) -> {
+                ResourceLocation id = type.idOrNull();
+                if (id == null) {
+                    throw new EncoderException("Cannot send an unregistered data component type");
+                }
+                ByteBufCodecs.STRING_UTF8.encode(buf, id.toString());
+            },
+            buf -> {
+                String text = ByteBufCodecs.STRING_UTF8.decode(buf);
+                ResourceLocation id = ResourceLocation.tryParse(text);
+                DataComponentType<?> type = id == null ? null : ComponentRegistry.byId(id);
+                if (type == null) {
+                    // The id is client input of up to 32767 characters; echo only its start.
+                    throw new DecoderException((id == null ? "Invalid data component type id: "
+                            : "Unknown data component type: ") + abbreviate(text));
+                }
+                return type;
+            });
+
     private final Codec<T> codec;
     private final StreamCodec<RegistryFriendlyByteBuf, T> streamCodec;
     @Nullable
@@ -192,6 +243,14 @@ public final class DataComponentType<T> {
         DataResult<Tag> result = codec.encodeStart(ops(), value);
         return result.result().orElseThrow(() -> new IllegalArgumentException("Could not encode data component "
                 + id() + ": " + result.error().map(DataResult.PartialResult::message).orElse("unknown error")));
+    }
+
+    /**
+     * The text, cut to its first 64 characters (then "...") for an error message. The same cut as
+     * {@code SeamCodecs.GLOBAL_POS} makes; kept as a private copy so that no public helper is added to the API.
+     */
+    private static String abbreviate(String text) {
+        return text.length() <= 64 ? text : text.substring(0, 64) + "...";
     }
 
     private static DynamicOps<Tag> ops() {

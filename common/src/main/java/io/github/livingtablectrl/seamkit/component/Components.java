@@ -4,6 +4,7 @@ import io.github.livingtablectrl.seamkit.SeamKit;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.function.BiFunction;
+import java.util.function.Supplier;
 import java.util.function.UnaryOperator;
 import javax.annotation.Nullable;
 import net.minecraft.nbt.CompoundTag;
@@ -271,6 +272,137 @@ public final class Components {
     public static CompoundTag snapshot(ItemStack stack) {
         CompoundTag tag = stack.getTag();
         return tag == null ? new CompoundTag() : tag.copy();
+    }
+
+    // Supplier forms. NeoForge 21.1 gives ItemStack overloads that take a Supplier of the type, so 1.21 mods can pass a
+    // DeferredHolder field straight in (stack.get(MyComponents.NOTE)). Each one below gets the type from the supplier
+    // once, then behaves exactly like the DataComponentType form of the same name.
+
+    /**
+     * {@link #get(ItemStack, DataComponentType)} with {@code type.get()}.
+     *
+     * @param stack the stack
+     * @param type supplies a registered type
+     * @param <T> the value type
+     * @return the stored value, else the item default, else null
+     * @throws NullPointerException if the supplier is null or returns null
+     */
+    @Nullable
+    public static <T> T get(ItemStack stack, Supplier<? extends DataComponentType<? extends T>> type) {
+        return get(stack, resolve(type));
+    }
+
+    /**
+     * {@link #getOrDefault(ItemStack, DataComponentType, Object)} with {@code type.get()}.
+     *
+     * @param stack the stack
+     * @param type supplies a registered type
+     * @param fallback returned when {@link #get} gives null
+     * @param <T> the value type
+     * @return the value or the fallback
+     * @throws NullPointerException if the supplier is null or returns null
+     */
+    public static <T> T getOrDefault(
+            ItemStack stack, Supplier<? extends DataComponentType<? extends T>> type, T fallback) {
+        return getOrDefault(stack, resolve(type), fallback);
+    }
+
+    /**
+     * {@link #has(ItemStack, DataComponentType)} with {@code type.get()}.
+     *
+     * @param stack the stack
+     * @param type supplies a registered type
+     * @return true if a value exists
+     * @throws NullPointerException if the supplier is null or returns null
+     */
+    public static boolean has(ItemStack stack, Supplier<? extends DataComponentType<?>> type) {
+        return has(stack, resolve(type));
+    }
+
+    /**
+     * {@link #set(ItemStack, DataComponentType, Object)} with {@code type.get()}; the same exceptions apply.
+     *
+     * @param stack the stack
+     * @param type supplies a registered type
+     * @param value the new value, or null to remove it
+     * @param <T> the value type
+     * @return what {@link #get} returned before the write
+     * @throws NullPointerException if the supplier is null or returns null
+     */
+    @Nullable
+    public static <T> T set(ItemStack stack, Supplier<? extends DataComponentType<? super T>> type, @Nullable T value) {
+        return set(stack, resolve(type), value);
+    }
+
+    /**
+     * {@link #remove(ItemStack, DataComponentType)} with {@code type.get()}; the same exceptions apply.
+     *
+     * @param stack the stack
+     * @param type supplies a registered type
+     * @param <T> the value type
+     * @return what {@link #get} returned before the removal
+     * @throws NullPointerException if the supplier is null or returns null
+     */
+    @Nullable
+    public static <T> T remove(ItemStack stack, Supplier<? extends DataComponentType<? extends T>> type) {
+        return remove(stack, resolve(type));
+    }
+
+    /**
+     * {@link #update(ItemStack, DataComponentType, Object, UnaryOperator)} with {@code type.get()}; the same
+     * exceptions apply.
+     *
+     * @param stack the stack
+     * @param type supplies a registered type
+     * @param fallback used when the stack has no value
+     * @param updater computes the new value
+     * @param <T> the value type
+     * @return what {@link #get} returned before the write
+     * @throws NullPointerException if the supplier is null or returns null
+     */
+    @Nullable
+    public static <T> T update(
+            ItemStack stack, Supplier<? extends DataComponentType<T>> type, T fallback, UnaryOperator<T> updater) {
+        return update(stack, resolve(type), fallback, updater);
+    }
+
+    /**
+     * {@link #update(ItemStack, DataComponentType, Object, Object, BiFunction)} with {@code type.get()}; the same
+     * exceptions apply.
+     *
+     * @param stack the stack
+     * @param type supplies a registered type
+     * @param fallback used when the stack has no value
+     * @param change the extra argument
+     * @param updater computes the new value
+     * @param <T> the value type
+     * @param <U> the extra argument type
+     * @return what {@link #get} returned before the write
+     * @throws NullPointerException if the supplier is null or returns null
+     */
+    @Nullable
+    public static <T, U> T update(ItemStack stack, Supplier<? extends DataComponentType<T>> type, T fallback,
+            U change, BiFunction<T, U, T> updater) {
+        return update(stack, resolve(type), fallback, change, updater);
+    }
+
+    /**
+     * {@link #registerDefault(ItemLike, DataComponentType, Object)} with {@code type.get()}, as NeoForge's
+     * {@code Item.Properties#component(Supplier, Object)}; the same exceptions apply.
+     *
+     * @param item the item
+     * @param type supplies a registered type
+     * @param value the default, never null
+     * @param <T> the value type
+     * @throws NullPointerException if the supplier is null or returns null
+     */
+    public static <T> void registerDefault(ItemLike item, Supplier<? extends DataComponentType<T>> type, T value) {
+        registerDefault(item, resolve(type), value);
+    }
+
+    private static <D extends DataComponentType<?>> D resolve(Supplier<? extends D> type) {
+        Objects.requireNonNull(type, "type supplier");
+        return Objects.requireNonNull(type.get(), "the type supplier returned null");
     }
 
     /** Throws for a write that can never succeed. Runs before the empty-stack check, so the error is deterministic. */

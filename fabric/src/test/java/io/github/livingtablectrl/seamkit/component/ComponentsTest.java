@@ -9,26 +9,39 @@ import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.google.gson.JsonElement;
+import com.google.gson.JsonObject;
+import com.google.gson.JsonPrimitive;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.DataResult;
+import com.mojang.serialization.JsonOps;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import io.github.livingtablectrl.seamkit.codec.ByteBufCodecs;
 import io.github.livingtablectrl.seamkit.codec.RegistryFriendlyByteBuf;
 import io.github.livingtablectrl.seamkit.codec.StreamCodec;
 import io.github.livingtablectrl.seamkit.compat.Ids;
 import io.netty.buffer.Unpooled;
+import io.netty.handler.codec.DecoderException;
+import io.netty.handler.codec.EncoderException;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.DataInputStream;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Supplier;
 import net.minecraft.SharedConstants;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
 import net.minecraft.nbt.NbtIo;
+import net.minecraft.nbt.NbtOps;
 import net.minecraft.nbt.StringTag;
+import net.minecraft.nbt.Tag;
+import net.minecraft.network.FriendlyByteBuf;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -63,6 +76,8 @@ class ComponentsTest {
     static final DataComponentType<String> FAILS_ENCODE = Components.register(
             Ids.of("seamkit_test", "fails_encode"),
             b -> b.persistent(Codec.STRING.flatXmap(NON_EMPTY, NON_EMPTY)));
+    static final DataComponentType<String> SUPPLIED =
+            Components.register(Ids.of("seamkit_test", "supplied"), b -> b.persistent(Codec.STRING));
 
     private static RegistryAccess access;
 
@@ -438,5 +453,183 @@ class ComponentsTest {
             assertThrows(IllegalStateException.class, () -> Components.copy(stack, new ItemStack(Items.STICK), loose));
         }
         assertNull(fresh.getTag());
+    }
+
+    @Test
+    void supplierFormsMatchTypeForms() {
+        Supplier<DataComponentType<Note>> note = () -> NOTE;
+        ItemStack stack = new ItemStack(Items.STICK);
+        assertFalse(Components.has(stack, note));
+        assertNull(Components.get(stack, note));
+        assertEquals(DEFAULT_NOTE, Components.getOrDefault(stack, note, DEFAULT_NOTE));
+
+        assertNull(Components.set(stack, note, new Note("a", 1)));
+        assertEquals(new Note("a", 1), Components.get(stack, NOTE), "the supplier form writes the same key");
+        assertEquals(new Note("a", 1), Components.get(stack, note));
+        assertTrue(Components.has(stack, note));
+
+        assertEquals(new Note("a", 1), Components.update(stack, note, DEFAULT_NOTE, n -> new Note(n.text() + "b", 2)));
+        assertEquals(new Note("ab", 2), Components.get(stack, NOTE));
+        assertEquals(new Note("ab", 2),
+                Components.update(stack, note, DEFAULT_NOTE, 5, (n, extra) -> new Note(n.text(), n.pages() + extra)));
+        assertEquals(new Note("ab", 7), Components.get(stack, NOTE));
+
+        assertEquals(new Note("ab", 7), Components.remove(stack, note));
+        assertFalse(Components.has(stack, NOTE));
+        assertNull(stack.getTag(), "removing the last component through a supplier drops the empty tag");
+
+        Components.registerDefault(Items.BOOK, () -> SUPPLIED, "from supplier");
+        assertEquals("from supplier", Components.get(new ItemStack(Items.BOOK), SUPPLIED));
+        assertNull(Components.get(new ItemStack(Items.STICK), SUPPLIED));
+    }
+
+    @Test
+    void supplierIsReadOnEveryCall() {
+        // As with a NeoForge DeferredHolder, the type is looked up at each call, never cached.
+        AtomicInteger calls = new AtomicInteger();
+        Supplier<DataComponentType<String>> text = () -> {
+            calls.incrementAndGet();
+            return TEXT;
+        };
+        ItemStack stack = new ItemStack(Items.STICK);
+        Components.set(stack, text, "x");
+        Components.get(stack, text);
+        Components.has(stack, text);
+        Components.getOrDefault(stack, text, "");
+        Components.update(stack, text, "", s -> s + "y");
+        Components.update(stack, text, "", "z", (s, extra) -> s + extra);
+        Components.remove(stack, text);
+        Supplier<DataComponentType<String>> supplied = () -> {
+            calls.incrementAndGet();
+            return SUPPLIED;
+        };
+        Components.registerDefault(Items.FEATHER, supplied, "feather");
+        assertEquals(8, calls.get());
+    }
+
+    @Test
+    void nullSupplierOrNullTypeThrows() {
+        ItemStack stack = new ItemStack(Items.STICK);
+        Supplier<DataComponentType<String>> none = () -> null;
+        NullPointerException e = assertThrows(NullPointerException.class, () -> Components.get(stack, none));
+        assertTrue(e.getMessage().contains("returned null"), e.getMessage());
+        assertThrows(NullPointerException.class, () -> Components.set(stack, none, "x"));
+        assertThrows(NullPointerException.class, () -> Components.has(stack, none));
+        assertThrows(NullPointerException.class, () -> Components.getOrDefault(stack, none, "x"));
+        assertThrows(NullPointerException.class, () -> Components.remove(stack, none));
+        assertThrows(NullPointerException.class, () -> Components.update(stack, none, "", s -> s));
+        assertThrows(NullPointerException.class, () -> Components.update(stack, none, "", 1, (s, n) -> s));
+        assertThrows(NullPointerException.class, () -> Components.registerDefault(Items.FEATHER, none, "x"));
+        Supplier<DataComponentType<String>> nullSupplier = null;
+        assertThrows(NullPointerException.class, () -> Components.has(stack, nullSupplier));
+        assertThrows(NullPointerException.class, () -> Components.get(stack, nullSupplier));
+        assertThrows(NullPointerException.class, () -> Components.set(stack, nullSupplier, "x"));
+        assertNull(stack.getTag(), "a failed call writes nothing");
+    }
+
+    @Test
+    void typeCodecRoundTripsRegisteredAndVanillaTypes() {
+        for (DataComponentType<?> type :
+                List.of(SUPPLIED, NOTE, DataComponents.CUSTOM_NAME, DataComponents.CONTAINER)) {
+            JsonElement json = DataComponentType.CODEC.encodeStart(JsonOps.INSTANCE, type).result().orElseThrow();
+            assertEquals(new JsonPrimitive(type.id().toString()), json);
+            assertSame(type, DataComponentType.CODEC.parse(JsonOps.INSTANCE, json).result().orElseThrow());
+            Tag tag = DataComponentType.CODEC.encodeStart(NbtOps.INSTANCE, type).result().orElseThrow();
+            assertEquals(StringTag.valueOf(type.id().toString()), tag);
+            assertSame(type, DataComponentType.CODEC.parse(NbtOps.INSTANCE, tag).result().orElseThrow());
+        }
+        // An empty list and a list of every kind round trip, in order.
+        Codec<List<DataComponentType<?>>> list = DataComponentType.CODEC.listOf();
+        for (List<DataComponentType<?>> types : List.<List<DataComponentType<?>>>of(
+                List.of(), List.of(DataComponents.LORE, SUPPLIED, DataComponents.DAMAGE, NOTE))) {
+            JsonElement json = list.encodeStart(JsonOps.INSTANCE, types).result().orElseThrow();
+            assertEquals(types, list.parse(JsonOps.INSTANCE, json).result().orElseThrow());
+        }
+    }
+
+    @Test
+    void typeCodecRejectsUnknownAndUnregisteredTypes() {
+        ResourceLocation unknown = Ids.of("seamkit_test", "no_such_type");
+        DataResult<DataComponentType<?>> missing =
+                DataComponentType.CODEC.parse(JsonOps.INSTANCE, new JsonPrimitive(unknown.toString()));
+        assertEquals("Unknown data component type: " + unknown, missing.error().orElseThrow().message());
+        assertNull(ComponentRegistry.byId(unknown), "looking an id up registers nothing");
+        assertEquals("Invalid data component type id: Not An Id!", DataComponentType.CODEC
+                .parse(JsonOps.INSTANCE, new JsonPrimitive("Not An Id!")).error().orElseThrow().message());
+        for (JsonElement bad : List.of(new JsonPrimitive(5), new JsonObject())) {
+            assertTrue(DataComponentType.CODEC.parse(JsonOps.INSTANCE, bad).error().isPresent(), bad.toString());
+        }
+        // A long id, unknown or not an id at all, is named by its first 64 characters only.
+        String longUnknown = "seamkit_test:" + "a".repeat(32000);
+        String longInvalid = "Not An Id " + "x".repeat(32000);
+        for (String text : List.of(longUnknown, longInvalid)) {
+            String prefix = text == longUnknown ? "Unknown data component type: " : "Invalid data component type id: ";
+            String message = DataComponentType.CODEC.parse(JsonOps.INSTANCE, new JsonPrimitive(text)).error()
+                    .orElseThrow().message();
+            assertEquals(prefix + text.substring(0, 64) + "...", message);
+        }
+        DataComponentType<String> unregistered = DataComponentType.<String>builder().persistent(Codec.STRING).build();
+        assertTrue(DataComponentType.CODEC.encodeStart(JsonOps.INSTANCE, unregistered).error().isPresent());
+    }
+
+    @Test
+    void typeStreamCodecRoundTripsAndMatchesTheIdOnTheWire() {
+        for (DataComponentType<?> type : List.of(SUPPLIED, DataComponents.CUSTOM_NAME)) {
+            RegistryFriendlyByteBuf buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), access);
+            DataComponentType.STREAM_CODEC.encode(buf, type);
+            FriendlyByteBuf vanilla = new FriendlyByteBuf(Unpooled.buffer());
+            vanilla.writeResourceLocation(type.id());
+            assertEquals(vanilla.writerIndex(), buf.writerIndex());
+            for (int i = 0; i < buf.writerIndex(); i++) {
+                assertEquals(vanilla.getByte(i), buf.getByte(i), "byte " + i);
+            }
+            assertSame(type, DataComponentType.STREAM_CODEC.decode(buf));
+            assertEquals(0, buf.readableBytes());
+        }
+        StreamCodec<RegistryFriendlyByteBuf, List<DataComponentType<?>>> list =
+                DataComponentType.STREAM_CODEC.apply(ByteBufCodecs.list());
+        for (List<DataComponentType<?>> types : List.<List<DataComponentType<?>>>of(
+                List.of(), List.of(NOTE, DataComponents.CONTAINER, SUPPLIED))) {
+            RegistryFriendlyByteBuf buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), access);
+            list.encode(buf, types);
+            assertEquals(types, list.decode(buf));
+        }
+    }
+
+    @Test
+    void typeStreamCodecRejectsBadInput() {
+        // An unknown id of the longest length a string may have is read, then refused by name; the message shows only
+        // the first 64 characters of the client's input.
+        String longest = "seamkit_test:" + "a".repeat(32767 - "seamkit_test:".length());
+        RegistryFriendlyByteBuf max = new RegistryFriendlyByteBuf(Unpooled.buffer(), access);
+        max.writeUtf(longest);
+        DecoderException unknown =
+                assertThrows(DecoderException.class, () -> DataComponentType.STREAM_CODEC.decode(max));
+        assertTrue(unknown.getMessage().endsWith("Unknown data component type: " + longest.substring(0, 64) + "..."),
+                unknown.getMessage());
+        assertTrue(unknown.getMessage().length() < 120, unknown.getMessage().length() + " characters");
+        RegistryFriendlyByteBuf over = new RegistryFriendlyByteBuf(Unpooled.buffer(), access);
+        over.writeUtf(longest + "a", 32768);
+        assertThrows(DecoderException.class, () -> DataComponentType.STREAM_CODEC.decode(over));
+        RegistryFriendlyByteBuf invalid = new RegistryFriendlyByteBuf(Unpooled.buffer(), access);
+        invalid.writeUtf("Not An Id!");
+        DecoderException bad =
+                assertThrows(DecoderException.class, () -> DataComponentType.STREAM_CODEC.decode(invalid));
+        assertTrue(bad.getMessage().endsWith("Invalid data component type id: Not An Id!"), bad.getMessage());
+        // A long string that is not an id at all is capped the same way.
+        String longInvalid = "Not An Id " + "x".repeat(32000);
+        RegistryFriendlyByteBuf invalidLong = new RegistryFriendlyByteBuf(Unpooled.buffer(), access);
+        invalidLong.writeUtf(longInvalid);
+        DecoderException badLong =
+                assertThrows(DecoderException.class, () -> DataComponentType.STREAM_CODEC.decode(invalidLong));
+        assertTrue(badLong.getMessage().endsWith("Invalid data component type id: " + longInvalid.substring(0, 64)
+                + "..."), badLong.getMessage());
+        assertTrue(badLong.getMessage().length() < 120, badLong.getMessage().length() + " characters");
+        assertThrows(DecoderException.class,
+                () -> DataComponentType.STREAM_CODEC.decode(new RegistryFriendlyByteBuf(Unpooled.buffer(), access)));
+        DataComponentType<String> unregistered = DataComponentType.<String>builder().persistent(Codec.STRING).build();
+        RegistryFriendlyByteBuf buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), access);
+        assertThrows(EncoderException.class, () -> DataComponentType.STREAM_CODEC.encode(buf, unregistered));
+        assertEquals(0, buf.writerIndex(), "nothing is written");
     }
 }

@@ -1,6 +1,7 @@
 package io.github.livingtablectrl.seamkit.codec;
 
 import static io.github.livingtablectrl.seamkit.codec.CodecAssertions.assertRoundTrip;
+import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -10,8 +11,11 @@ import io.netty.buffer.ByteBuf;
 import io.netty.buffer.Unpooled;
 import io.netty.handler.codec.DecoderException;
 import io.netty.handler.codec.EncoderException;
+import java.util.List;
 import java.util.function.Consumer;
 import net.minecraft.SharedConstants;
+import net.minecraft.core.BlockPos;
+import net.minecraft.core.GlobalPos;
 import net.minecraft.core.Holder;
 import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
@@ -23,10 +27,13 @@ import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
 import net.minecraft.network.chat.Style;
 import net.minecraft.resources.RegistryFixedCodec;
+import net.minecraft.resources.ResourceKey;
+import net.minecraft.resources.ResourceLocation;
 import net.minecraft.server.Bootstrap;
 import net.minecraft.world.item.Item;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
+import net.minecraft.world.level.Level;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 
@@ -332,5 +339,94 @@ class SeamCodecsTest {
     void overLongComponentThrows() {
         FriendlyByteBuf bytes = raw(b -> b.writeUtf("\"" + "a".repeat(262144) + "\"", 300000));
         assertDecoderException(() -> SeamCodecs.COMPONENT.decode(asRegistryBuf(bytes)));
+    }
+
+    @Test
+    void blockPosRoundTripsAndMatchesVanillaWire() {
+        // Packed coordinates: x and z take 26 bits each and y 12, so these are the extremes that survive asLong.
+        List<BlockPos> positions = List.of(BlockPos.ZERO, new BlockPos(12, -60, -7),
+                new BlockPos(33554431, 2047, 33554431), new BlockPos(-33554432, -2048, -33554432));
+        for (BlockPos pos : positions) {
+            assertRoundTrip(SeamCodecs.BLOCK_POS, pos);
+            ByteBuf ours = Unpooled.buffer();
+            FriendlyByteBuf vanilla = new FriendlyByteBuf(Unpooled.buffer());
+            SeamCodecs.BLOCK_POS.encode(ours, pos);
+            vanilla.writeBlockPos(pos);
+            assertArrayEquals(bytes(vanilla), bytes(ours), pos.toString());
+            assertEquals(8, ours.readableBytes());
+            ours.release();
+            vanilla.release();
+        }
+        assertThrows(DecoderException.class,
+                () -> SeamCodecs.BLOCK_POS.decode(Unpooled.wrappedBuffer(new byte[7])), "fewer than 8 bytes");
+    }
+
+    @Test
+    void globalPosRoundTripsAndMatchesVanillaWire() {
+        ResourceKey<Level> modded =
+                ResourceKey.create(Registries.DIMENSION, new ResourceLocation("some_mod", "deep/dark"));
+        List<GlobalPos> positions = List.of(GlobalPos.of(Level.OVERWORLD, BlockPos.ZERO),
+                GlobalPos.of(Level.NETHER, new BlockPos(-33554432, -2048, 33554431)),
+                GlobalPos.of(modded, new BlockPos(1, 2, 3)));
+        for (GlobalPos pos : positions) {
+            assertRoundTrip(SeamCodecs.GLOBAL_POS, pos);
+            ByteBuf ours = Unpooled.buffer();
+            FriendlyByteBuf vanilla = new FriendlyByteBuf(Unpooled.buffer());
+            SeamCodecs.GLOBAL_POS.encode(ours, pos);
+            vanilla.writeGlobalPos(pos);
+            assertArrayEquals(bytes(vanilla), bytes(ours), pos.toString());
+            ours.release();
+            vanilla.release();
+        }
+    }
+
+    @Test
+    void globalPosRejectsBadInput() {
+        FriendlyByteBuf bad = new FriendlyByteBuf(Unpooled.buffer());
+        bad.writeUtf("Not A Valid Id!");
+        bad.writeBlockPos(BlockPos.ZERO);
+        DecoderException e = assertThrows(DecoderException.class, () -> SeamCodecs.GLOBAL_POS.decode(bad));
+        assertTrue(e.getMessage().contains("Not A Valid Id!"), e.getMessage());
+        // A long id is client input of up to 32767 characters: the message shows only its first 64.
+        String longBad = "Bad Id " + "x".repeat(32000);
+        FriendlyByteBuf longId = new FriendlyByteBuf(Unpooled.buffer());
+        longId.writeUtf(longBad);
+        longId.writeBlockPos(BlockPos.ZERO);
+        DecoderException capped = assertThrows(DecoderException.class, () -> SeamCodecs.GLOBAL_POS.decode(longId));
+        assertEquals("Invalid dimension id: " + longBad.substring(0, 64) + "...", capped.getMessage());
+        FriendlyByteBuf truncated = new FriendlyByteBuf(Unpooled.buffer());
+        truncated.writeUtf("minecraft:overworld");
+        truncated.writeInt(0);
+        assertThrows(DecoderException.class, () -> SeamCodecs.GLOBAL_POS.decode(truncated), "half a position");
+        assertThrows(DecoderException.class, () -> SeamCodecs.GLOBAL_POS.decode(Unpooled.buffer()), "nothing at all");
+    }
+
+    @Test
+    void globalPosMaximumAndOverLongDimensionId() {
+        // The dimension id travels as a string of at most 32767 characters, as vanilla's writeResourceLocation.
+        String longest = "a:" + "b".repeat(32765);
+        assertEquals(32767, longest.length());
+        GlobalPos max =
+                GlobalPos.of(ResourceKey.create(Registries.DIMENSION, new ResourceLocation(longest)), BlockPos.ZERO);
+        assertRoundTrip(SeamCodecs.GLOBAL_POS, max);
+        GlobalPos over = GlobalPos.of(
+                ResourceKey.create(Registries.DIMENSION, new ResourceLocation(longest + "b")), BlockPos.ZERO);
+        assertThrows(EncoderException.class, () -> SeamCodecs.GLOBAL_POS.encode(Unpooled.buffer(), over));
+    }
+
+    @Test
+    void globalPosWithANullPartFailsBeforeWriting() {
+        ResourceKey<Level> overworld = Level.OVERWORLD;
+        for (GlobalPos pos : List.of(GlobalPos.of(overworld, null), GlobalPos.of(null, BlockPos.ZERO))) {
+            ByteBuf buf = Unpooled.buffer();
+            assertThrows(EncoderException.class, () -> SeamCodecs.GLOBAL_POS.encode(buf, pos));
+            assertEquals(0, buf.writerIndex(), "nothing is written");
+        }
+    }
+
+    private static byte[] bytes(ByteBuf buf) {
+        byte[] out = new byte[buf.readableBytes()];
+        buf.getBytes(buf.readerIndex(), out);
+        return out;
     }
 }

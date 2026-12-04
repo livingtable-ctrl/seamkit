@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.mojang.datafixers.util.Either;
 import com.mojang.serialization.Codec;
 import com.mojang.serialization.codecs.RecordCodecBuilder;
 import io.netty.buffer.ByteBuf;
@@ -518,5 +519,65 @@ class ByteBufCodecsTest {
         StreamCodec<ByteBuf, Color> nullable = ByteBufCodecs.idMapper(i -> null, Color::ordinal);
         assertThrows(DecoderException.class, () -> nullable.decode(wire));
         wire.release();
+    }
+
+    @Test
+    void eitherRoundTripsBothSides() {
+        StreamCodec<ByteBuf, Either<String, Integer>> codec =
+                ByteBufCodecs.either(ByteBufCodecs.STRING_UTF8, ByteBufCodecs.VAR_INT);
+        assertRoundTrip(codec, Either.left("hello"));
+        assertRoundTrip(codec, Either.left(""));
+        assertRoundTrip(codec, Either.left("x".repeat(32767)));
+        assertRoundTrip(codec, Either.right(0));
+        assertRoundTrip(codec, Either.right(Integer.MIN_VALUE));
+    }
+
+    @Test
+    void eitherMatchesVanillaWire() {
+        // Vanilla 1.20.1's FriendlyByteBuf#writeEither is the reference: a boolean (true for left), then the value.
+        StreamCodec<ByteBuf, Either<Integer, String>> codec =
+                ByteBufCodecs.either(ByteBufCodecs.VAR_INT, ByteBufCodecs.STRING_UTF8);
+        for (Either<Integer, String> value : List.<Either<Integer, String>>of(Either.left(300), Either.right("a"))) {
+            ByteBuf ours = Unpooled.buffer();
+            FriendlyByteBuf vanilla = new FriendlyByteBuf(Unpooled.buffer());
+            codec.encode(ours, value);
+            vanilla.writeEither(value, FriendlyByteBuf::writeVarInt, FriendlyByteBuf::writeUtf);
+            assertArrayEquals(bytes(vanilla), bytes(ours), value.toString());
+            assertEquals(value, vanilla.readEither(FriendlyByteBuf::readVarInt, FriendlyByteBuf::readUtf));
+            ours.release();
+            vanilla.release();
+        }
+    }
+
+    @Test
+    void eitherRejectsBadInput() {
+        StreamCodec<ByteBuf, Either<Integer, Integer>> codec =
+                ByteBufCodecs.either(ByteBufCodecs.VAR_INT, ByteBufCodecs.VAR_INT);
+        assertThrows(DecoderException.class, () -> codec.decode(Unpooled.buffer()), "no flag byte");
+        assertThrows(DecoderException.class, () -> codec.decode(Unpooled.wrappedBuffer(new byte[] {1})), "no value");
+        assertEquals(Either.right(5), codec.decode(Unpooled.wrappedBuffer(new byte[] {0, 5})), "flag 0 is right");
+        assertThrows(NullPointerException.class, () -> ByteBufCodecs.either(null, ByteBufCodecs.VAR_INT));
+    }
+
+    @Test
+    void eitherRejectsNullValues() {
+        StreamCodec<ByteBuf, Either<Integer, Integer>> codec =
+                ByteBufCodecs.either(ByteBufCodecs.VAR_INT, ByteBufCodecs.VAR_INT);
+        List<Either<Integer, Integer>> bad = new ArrayList<>();
+        bad.add(null);
+        bad.add(Either.left(null));
+        bad.add(Either.right(null));
+        for (Either<Integer, Integer> value : bad) {
+            ByteBuf buf = Unpooled.buffer();
+            assertThrows(EncoderException.class, () -> codec.encode(buf, value), String.valueOf(value));
+            assertEquals(0, buf.writerIndex(), "nothing is written for " + value);
+            buf.release();
+        }
+    }
+
+    private static byte[] bytes(ByteBuf buf) {
+        byte[] out = new byte[buf.readableBytes()];
+        buf.getBytes(buf.readerIndex(), out);
+        return out;
     }
 }
