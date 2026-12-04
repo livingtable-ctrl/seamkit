@@ -113,6 +113,23 @@ public final class NetworkMessages {
     }
 
     /**
+     * The line the server logs at INFO, right before its join check disconnects a connection: the same text for both
+     * loaders, so a server log shows why a player was refused even when vanilla logs the disconnect without its
+     * reason.
+     *
+     * @param name who was refused, used verbatim: on Forge the player's profile name; on Fabric's login phase the
+     *     login's user name ({@code ServerLoginPacketListenerImpl#getUserName}: the game profile and the address, or
+     *     the address alone)
+     * @param text the disconnect text the connection is refused with
+     * @return {@code Seam Kit refused <name>: <text>}
+     */
+    public static String refusalLogLine(String name, String text) {
+        Objects.requireNonNull(name, "name");
+        Objects.requireNonNull(text, "text");
+        return "Seam Kit refused " + name + ": " + text;
+    }
+
+    /**
      * The error text when a backend is asked for the players tracking an entity off the server thread.
      *
      * @return {@code Seam Kit reads the players tracking an entity from the server's chunk tracking, which only the

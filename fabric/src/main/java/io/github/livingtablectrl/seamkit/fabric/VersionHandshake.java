@@ -131,23 +131,28 @@ public final class VersionHandshake {
 
         /**
          * Records one namespace's reply, as {@link #answer} does. When the reply decides the login, a failure text is
-         * handed to {@code disconnect}, and then the login is released. If recording the reply, deciding or
-         * disconnecting throws, the login is first handed to {@code disconnect} with
-         * {@link NetworkMessages#versionCheckFailed}, then released, and then the exception goes on; so an undecided
-         * login is closed before it is released.
+         * handed first to {@code refused} and then to {@code disconnect}, and then the login is released. If
+         * recording the reply, deciding, {@code refused} or disconnecting throws, the login is first handed to
+         * {@code disconnect} with {@link NetworkMessages#versionCheckFailed}, then released, and then the exception
+         * goes on; so an undecided login is closed before it is released. {@code refused} sees only the refusals the
+         * check decided, never the {@code versionCheckFailed} text.
          *
          * @param namespace the namespace whose query was answered
          * @param understood whether the remote understood the query
          * @param data the reply's data, read only when understood
+         * @param refused told the failure text of a refused login, right before the login is disconnected with it (the
+         *     backend logs {@link NetworkMessages#refusalLogLine} there)
          * @param disconnect closes the login with a text
          * @return the decision when this reply decided the login; null otherwise
          */
         @Nullable
-        public Decision receive(String namespace, boolean understood, ByteBuf data, Consumer<String> disconnect) {
+        public Decision receive(String namespace, boolean understood, ByteBuf data, Consumer<String> refused,
+                Consumer<String> disconnect) {
             Decision decision;
             try {
                 decision = answer(namespace, understood, data);
                 if (decision != null && decision.failure() != null) {
+                    refused.accept(decision.failure());
                     disconnect.accept(decision.failure());
                 }
             } catch (RuntimeException | Error e) {

@@ -11,3 +11,4 @@ RETRO task-18 (network compatibility cases on real Forge and Fabric servers)
 - setup-gradle saves a 0.4-1.1 GB Gradle home per job per push, so the 10 GB repository cache evicts the shared dependency entry; a job can then start cold even on a cache hit.
 - The runner's plain `awk` may be mawk. A script whose verdict depends on awk names `gawk` and checks for it up front.
 - A 1.20.1 server with `level-type=flat` and no `generator-settings` logs `[main/ERROR]: No key layers in MapLike[{}]` at startup and then falls back to the default flat world. A check that refuses ERROR lines needs explicit `generator-settings` layers.
+- In 1.20.1 a play-phase kick logs its reason by a race: `Connection.disconnect` closes the channel before it sets the reason, so the server tick can log plain "Disconnected" (with `handleDisconnection() called twice`). The client still gets the real text. A check that needs the reason on the server needs the kit to log it itself (R273).

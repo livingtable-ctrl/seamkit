@@ -14,14 +14,15 @@
 # For help, type "help", then starts the watchdog in the background and returns.
 #
 # The watchdog (an internal subcommand, "watchdog <loader> <case>") polls compat/server.log every 2 s for the case's
-# verdict line (check-compat-log.sh --verdict: none for same and mismatch, whose client quits by itself), waits a
-# settle time (vanilla 20 s, others 5 s) and kills the client (every process whose command line holds
-# seamkit.ci.client, the system property the compat job gives the client's JVM). 300 s after the server was ready
-# it kills the client in every case. It writes one line per event to compat/watchdog.txt:
-# "verdict <case> at <s>s", "killed client after verdict at <s>s clock <HH:MM:SS>" or "deadline: killed client at <s>s
-# clock <HH:MM:SS>", <s> counted from the moment start saw the server ready, and the clock the wall-clock time just
-# before the kill (date +%T: the clock and format of the server log's timestamps, which check-compat-log.sh compares
-# with it).
+# verdict line (check-compat-log.sh --verdict: the kit's refusal line, R273, for vanilla-kit and Fabric noclient;
+# Forge's login-phase disconnect line for Forge noclient; "Offline joined the game" for vanilla; none for same and
+# mismatch, whose client quits by itself), waits a settle time (vanilla 20 s, others 5 s) and kills the client
+# (every process whose command line holds seamkit.ci.client, the system property the compat job gives the client's
+# JVM). 300 s after the server was ready it kills the client in every case. It writes one line per event to
+# compat/watchdog.txt: "verdict <case> at <s>s", "killed client after verdict at <s>s clock <HH:MM:SS>" or
+# "deadline: killed client at <s>s clock <HH:MM:SS>", <s> counted from the moment start saw the server ready, and the
+# clock the wall-clock time just before the kill (date +%T: the clock and format of the server log's timestamps,
+# which check-compat-log.sh compares with it).
 #
 # finish: stops the watchdog, sends "stop" to the server and waits at most 60 s for it to exit (then kills it), kills
 # any client still running and waits at most 10 s for it to be gone (so its log is complete), copies the client's log

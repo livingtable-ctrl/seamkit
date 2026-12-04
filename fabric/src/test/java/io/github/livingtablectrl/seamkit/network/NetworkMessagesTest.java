@@ -74,4 +74,18 @@ class NetworkMessagesTest {
         assertThrows(IllegalArgumentException.class,
                 () -> NetworkMessages.arrivedBeforeReady("bibliocraft", null, -1, PacketFlow.CLIENTBOUND));
     }
+
+    // R273 / R274: the server's refusal log line names the refused login and ends with the exact disconnect text. The
+    // name is used verbatim: Forge passes the profile name, Fabric's login phase the login listener's user name.
+    @Test
+    void refusalLogLineNamesLoginAndText() {
+        String text = NetworkMessages.versionMismatch("bibliocraft", "1-aaaaaaaa", null);
+        assertEquals("Seam Kit refused Offline: Seam Kit channel 'bibliocraft' version mismatch: server 1-aaaaaaaa, "
+                + "client missing. Install matching mod versions.", NetworkMessages.refusalLogLine("Offline", text));
+        String userName = "com.mojang.authlib.GameProfile@1b2c3d[id=<null>,name=Offline,properties={},legacy=false]"
+                + " (/127.0.0.1:50000)";
+        assertEquals("Seam Kit refused " + userName + ": " + text, NetworkMessages.refusalLogLine(userName, text));
+        assertThrows(NullPointerException.class, () -> NetworkMessages.refusalLogLine(null, text));
+        assertThrows(NullPointerException.class, () -> NetworkMessages.refusalLogLine("Offline", null));
+    }
 }

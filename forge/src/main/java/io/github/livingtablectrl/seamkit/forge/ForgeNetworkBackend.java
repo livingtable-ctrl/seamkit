@@ -541,8 +541,10 @@ public final class ForgeNetworkBackend implements NetworkBackend {
     }
 
     /**
-     * The server side of the join check: on a failure it disconnects the player with the {@link JoinCheck} text. The
-     * listener runs at {@code HIGHEST} priority and the disconnect is handled at once on the server thread, so the
+     * The server side of the join check: on a failure it logs {@link NetworkMessages#refusalLogLine} at INFO with the
+     * player's profile name, then disconnects the player with the {@link JoinCheck} text. The line is the server log's
+     * record of why: vanilla may log the disconnect without its reason. The client side of the check does not log.
+     * The listener runs at {@code HIGHEST} priority and the disconnect is handled at once on the server thread, so the
      * player's {@code PlayerLoggedOutEvent} fires inside this {@code PlayerLoggedInEvent}, before the event's
      * lower-priority listeners run.
      */
@@ -554,6 +556,7 @@ public final class ForgeNetworkBackend implements NetworkBackend {
         String failure = JoinCheck.firstFailure(localChannels(), namespace -> remoteVersion(connection,
                 channels.get(namespace)), JoinCheck.Side.SERVER);
         if (failure != null) {
+            SeamKit.LOGGER.info("{}", NetworkMessages.refusalLogLine(player.getGameProfile().getName(), failure));
             player.connection.disconnect(Component.literal(failure));
         }
     }

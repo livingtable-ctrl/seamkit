@@ -573,7 +573,7 @@ public class SeamGameTests {
 
     // R144 / R154 / R180: the version check disconnects with the kit's text; a missing all-optional namespace is
     // allowed. Forge checks when the player joins; Fabric checks in the login phase, driven here through the real
-    // login listener.
+    // login listener. R273: each refusal is also logged by the server, once, with the same text.
     @GameTest(template = "empty")
     public static void joinCheckDisconnectsWithClearMessage(GameTestHelper h) {
         if (Services.PLATFORM.loaderName().equals("fabric")) {
@@ -582,7 +582,11 @@ public class SeamGameTests {
             return;
         }
         List<MockPlayer> mocks = new ArrayList<>();
+        CapturingAppender appender = null;
         try {
+            // The kit logs a refusal on the server thread, right before it disconnects, and Log4j's loggers here are
+            // synchronous: the line is captured before joinMockPlayer returns.
+            appender = CapturingAppender.attachToRoot(org.apache.logging.log4j.Level.INFO);
             ServerPlayer wrong = joinMockPlayer(h.getLevel(), "seam-mock-joinwrong", mocks,
                     Map.of(SeamTestMod.MOD_ID, OTHER_VERSION, SeamTestMod.OPTIONAL_NAMESPACE, TESTOPT_VERSION));
             ServerPlayer missing = joinMockPlayer(h.getLevel(), "seam-mock-joinmissing", mocks,
@@ -595,15 +599,49 @@ public class SeamGameTests {
                     "a missing channel should be disconnected with: " + MISSING_TEXT);
             h.assertTrue(disconnects(drain(mocks.get(2).channel())).isEmpty(),
                     "a missing all-optional channel should not be disconnected");
+            List<LogEvent> events = appender.events();
+            assertRefusalLogged(h, events, "seam-mock-joinwrong", WRONG_VERSION_TEXT);
+            assertRefusalLogged(h, events, "seam-mock-joinmissing", MISSING_TEXT);
+            assertNoRefusalLogged(h, events, "seam-mock-joinopt");
             PlayerList players = h.getLevel().getServer().getPlayerList();
             h.assertTrue(players.getPlayer(wrong.getUUID()) == null && players.getPlayer(missing.getUUID()) == null,
                     "the disconnected mocks should have left");
             h.assertTrue(players.getPlayer(optionalMissing.getUUID()) == optionalMissing,
                     "the mock without the optional channel should stay");
         } finally {
-            finishMocks(mocks);
+            try {
+                if (appender != null) {
+                    appender.detach();
+                }
+            } finally {
+                finishMocks(mocks);
+            }
         }
         h.succeed();
+    }
+
+    /**
+     * R273: the server logged its refusal of a login once, as the kit's INFO line on the {@code seamkit} logger,
+     * {@code Seam Kit refused <name>: <text>}. Only events whose message is exactly that line are looked at, so the
+     * events of other tests running at the same time do not count.
+     */
+    private static void assertRefusalLogged(GameTestHelper h, List<LogEvent> events, String name, String text) {
+        String line = "Seam Kit refused " + name + ": " + text;
+        List<LogEvent> matching = events.stream().filter(event -> event.getMessage() != null
+                && line.equals(event.getMessage().getFormattedMessage())).toList();
+        boolean kitLine = matching.size() == 1 && "seamkit".equals(matching.get(0).getLoggerName())
+                && matching.get(0).getLevel() == org.apache.logging.log4j.Level.INFO;
+        h.assertTrue(kitLine, "the refusal should be logged once at INFO on the seamkit logger as \"" + line
+                + "\"; got " + matching.stream().map(SeamGameTests::describe).toList());
+    }
+
+    /** R273: the server logged no refusal of the login with this name. */
+    private static void assertNoRefusalLogged(GameTestHelper h, List<LogEvent> events, String name) {
+        String start = "Seam Kit refused " + name + ": ";
+        List<LogEvent> matching = events.stream().filter(event -> event.getMessage() != null
+                && event.getMessage().getFormattedMessage().startsWith(start)).toList();
+        h.assertTrue(matching.isEmpty(), "no refusal of " + name + " should be logged; got "
+                + matching.stream().map(SeamGameTests::describe).toList());
     }
 
     // R146 / R154 / R184: the clientbound limit counts every byte of the packet's data (on Forge the index byte too);
@@ -789,28 +827,38 @@ public class SeamGameTests {
     }
 
     /**
-     * Captures every ERROR and FATAL event that reaches the root logger's configuration (every logger's, as all are
-     * additive), through Log4j core's public API, until it is detached. Events are copied, as Log4j may reuse the
+     * Captures every event at or above a level that reaches the root logger's configuration (every logger's, as all
+     * are additive), through Log4j core's public API, until it is detached. Events are copied, as Log4j may reuse the
      * event it hands an appender.
      */
     private static final class CapturingAppender extends AbstractAppender {
         private final List<LogEvent> events = new CopyOnWriteArrayList<>();
+        private final org.apache.logging.log4j.Level minimum;
         @Nullable
         private volatile org.apache.logging.log4j.core.Logger logger;
 
         // The four-argument constructor: Forge's compile classpath has an older Log4j core without the one that takes
         // properties. The game runs Log4j 2.19, which still has this one (deprecated there).
         @SuppressWarnings("deprecation")
-        private CapturingAppender() {
+        private CapturingAppender(org.apache.logging.log4j.Level minimum) {
             super("seamkit-gametest-capture-" + UUID.randomUUID(), null, null, true);
+            this.minimum = minimum;
         }
 
-        /** Starts an appender and adds it to the root logger; on a failure it is stopped again. */
+        /** Captures ERROR and FATAL events: {@link #attachToRoot(org.apache.logging.log4j.Level)} with ERROR. */
         static CapturingAppender attachToRoot() {
+            return attachToRoot(org.apache.logging.log4j.Level.ERROR);
+        }
+
+        /**
+         * Starts an appender that captures the events at or above a level and adds it to the root logger; on a
+         * failure it is stopped again.
+         */
+        static CapturingAppender attachToRoot(org.apache.logging.log4j.Level minimum) {
             if (!(LogManager.getRootLogger() instanceof org.apache.logging.log4j.core.Logger core)) {
                 throw new GameTestAssertException("the root logger is not a Log4j core logger");
             }
-            CapturingAppender appender = new CapturingAppender();
+            CapturingAppender appender = new CapturingAppender(minimum);
             appender.start();
             try {
                 core.addAppender(appender);
@@ -824,7 +872,7 @@ public class SeamGameTests {
 
         @Override
         public void append(LogEvent event) {
-            if (event.getLevel().isMoreSpecificThan(org.apache.logging.log4j.Level.ERROR)) {
+            if (event.getLevel().isMoreSpecificThan(minimum)) {
                 events.add(event.toImmutable());
             }
         }
@@ -1189,11 +1237,23 @@ public class SeamGameTests {
         loginWaitIsHandedOver(h, server, hooks, pendingBefore);
         Map<ResourceLocation, String> serverVersions = Map.of(TESTMOD_CHANNEL, TESTMOD_VERSION,
                 TESTOPT_CHANNEL, TESTOPT_VERSION);
-        LoginResult wrong = login(server, "seam-login-a", Map.of(TESTMOD_CHANNEL, OTHER_VERSION,
-                TESTOPT_CHANNEL, TESTOPT_VERSION), false);
-        LoginResult missing = login(server, "seam-login-b", Map.of(TESTOPT_CHANNEL, TESTOPT_VERSION), false);
-        LoginResult wrongOptional = login(server, "seam-login-d", Map.of(TESTMOD_CHANNEL, TESTMOD_VERSION,
-                TESTOPT_CHANNEL, OTHER_VERSION), false);
+        LoginResult wrong;
+        LoginResult missing;
+        LoginResult wrongOptional;
+        List<LogEvent> events;
+        // R273: the kit logs a refusal right before it disconnects the login, here on the server thread that hands
+        // the login its replies; Log4j's loggers here are synchronous, so the line is captured before login returns.
+        CapturingAppender appender = CapturingAppender.attachToRoot(org.apache.logging.log4j.Level.INFO);
+        try {
+            wrong = login(server, "seam-login-a", Map.of(TESTMOD_CHANNEL, OTHER_VERSION,
+                    TESTOPT_CHANNEL, TESTOPT_VERSION), false);
+            missing = login(server, "seam-login-b", Map.of(TESTOPT_CHANNEL, TESTOPT_VERSION), false);
+            wrongOptional = login(server, "seam-login-d", Map.of(TESTMOD_CHANNEL, TESTMOD_VERSION,
+                    TESTOPT_CHANNEL, OTHER_VERSION), false);
+            events = appender.events();
+        } finally {
+            appender.detach();
+        }
         for (LoginResult result : List.of(wrong, missing, wrongOptional)) {
             h.assertTrue(result.queried().equals(serverVersions), "the server should query each namespace with "
                     + "its version, " + serverVersions + ", but sent " + result.queried());
@@ -1209,6 +1269,16 @@ public class SeamGameTests {
                 "a wrong version of the all-optional namespace should be disconnected and closed with: "
                         + WRONG_OPTIONAL_TEXT + ", got " + wrongOptional.disconnects() + ", open "
                         + wrongOptional.open());
+        // R274: on Fabric's login phase the refused login is named by the login listener's user name, verbatim: the
+        // game profile (which holds the name) and the address, as vanilla's own login lines name it.
+        for (Map.Entry<String, LoginResult> named : List.of(Map.entry("seam-login-a", wrong),
+                Map.entry("seam-login-b", missing), Map.entry("seam-login-d", wrongOptional))) {
+            h.assertTrue(named.getValue().userName().contains(",name=" + named.getKey() + ","), "the login's user "
+                    + "name should hold its profile name " + named.getKey() + ": " + named.getValue().userName());
+        }
+        assertRefusalLogged(h, events, wrong.userName(), WRONG_VERSION_TEXT);
+        assertRefusalLogged(h, events, missing.userName(), MISSING_TEXT);
+        assertRefusalLogged(h, events, wrongOptional.userName(), WRONG_OPTIONAL_TEXT);
         closedBeforeQueriesLeavesNoRecord(h, server, hooks, pendingBefore);
         h.assertTrue(hooks.pendingLogins() == pendingBefore, "the kit should hold no record of the closed logins: "
                 + pendingBefore + " before, " + hooks.pendingLogins() + " after");
@@ -1311,9 +1381,10 @@ public class SeamGameTests {
      * @param disconnects the text of every login disconnect packet sent
      * @param open whether the connection was still open after the last answer (and after acceptance, if asked for)
      * @param accepted whether the login was accepted (only tried when asked for)
+     * @param userName the login listener's {@code getUserName()} at the end, which names the login in its log lines
      */
     private record LoginResult(Map<ResourceLocation, String> queried, List<String> disconnects, boolean open,
-            boolean accepted) {}
+            boolean accepted, String userName) {}
 
     /**
      * A login listener on an in-memory channel.
@@ -1420,7 +1491,8 @@ public class SeamGameTests {
             }
             List<String> reasons = sent.stream().filter(ClientboundLoginDisconnectPacket.class::isInstance)
                     .map(packet -> ((ClientboundLoginDisconnectPacket) packet).getReason().getString()).toList();
-            return new LoginResult(queried, reasons, connection.isConnected(), accepted != null);
+            return new LoginResult(queried, reasons, connection.isConnected(), accepted != null,
+                    listener.getUserName());
         } finally {
             if (accepted != null) {
                 finishMocks(List.of(accepted));

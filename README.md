@@ -69,6 +69,12 @@ channel version; GameTest runs refuse the alt variant.
 | `vanilla` | kit, a mod that does not use it | vanilla | the player joins and is still there 20 s later; the server log has no kit line |
 | `vanilla-kit` | kit, test mod | vanilla | the server disconnects the player with the kit's "client missing" text |
 
+Whenever the kit's server-side join check refuses a player, the server logs `Seam Kit refused <name>: <text>` at INFO
+on the `seamkit` logger just before disconnecting with exactly `<text>` (on Forge `<name>` is the player's name; on
+Fabric, which refuses during login, it is the login's user name as vanilla's own login lines show it, the game profile
+and the address), and the `mismatch`, `vanilla-kit` and Fabric `noclient` checks look for that line, because vanilla
+1.20.1 can log a Forge disconnect as plain "Disconnected" without its reason.
+
 On Forge a client missing a kit-using mod that registers content is refused by Forge's registry check first ("Failed
 to synchronize registry data from server"), so the Forge `noclient` job checks that refusal; the kit's text shows
 when the client passes Forge's checks (a vanilla client, as in `vanilla-kit`, or a mod with no synced registry

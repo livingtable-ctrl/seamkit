@@ -52,9 +52,9 @@ import net.minecraft.world.entity.Entity;
  * <p>Fabric has no channel versions, so the kit checks them in the login phase: for each namespace that has payloads
  * the server sends one login query on {@code <namespace>:seamkit} carrying its hashed version, and the client answers
  * with its own. When every namespace has answered, the server runs {@link JoinCheck} and disconnects a failing login
- * with its text. A client without the namespace (a vanilla client, for one) does not understand the query, which
- * counts as the namespace being absent. The client keeps the server's versions and runs the same check when it
- * joins.
+ * with its text, after logging the refusal ({@link NetworkMessages#refusalLogLine}). A client without the namespace
+ * (a vanilla client, for one) does not understand the query, which counts as the namespace being absent. The client
+ * keeps the server's versions and runs the same check when it joins.
  *
  * <p>Registration freezes when {@link #freeze} is first called, from the kit's {@code client} or {@code server}
  * entrypoint, which Fabric Loader runs after every mod's {@code main} entrypoint. Only then, and only for namespaces
@@ -312,8 +312,11 @@ public final class FabricNetworkBackend implements NetworkBackend {
 
     /**
      * Records a client's reply to one namespace's query (on a network thread). When it was the last reply missing,
-     * the login is decided: a failure disconnects it with the {@link JoinCheck} text. Then the login's wait is
-     * released, so Fabric may accept a login that passed.
+     * the login is decided: a failure is logged at INFO as {@link NetworkMessages#refusalLogLine}, with the login's
+     * {@code getUserName()} as the name (the login's game profile is not reachable otherwise), and then disconnects the
+     * login with the {@link JoinCheck} text. Then the login's wait is released, so Fabric may accept a login that
+     * passed. Only that refusal is logged: a login closed with {@link NetworkMessages#versionCheckFailed} (the check
+     * itself threw) is not, and neither is the client side of the exchange.
      */
     private void receiveVersionReply(Namespace state, ServerLoginPacketListenerImpl handler, boolean understood,
             FriendlyByteBuf buf) {
@@ -323,6 +326,8 @@ public final class FabricNetworkBackend implements NetworkBackend {
         }
         try {
             replies.receive(state.namespace(), understood, buf,
+                    failure -> SeamKit.LOGGER.info("{}",
+                            NetworkMessages.refusalLogLine(handler.getUserName(), failure)),
                     failure -> handler.disconnect(Component.literal(failure)));
         } finally {
             if (replies.released().isDone()) {
