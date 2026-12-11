@@ -26,7 +26,11 @@ import io.netty.buffer.Unpooled;
 import io.netty.channel.ChannelInboundHandlerAdapter;
 import io.netty.channel.ChannelOutboundHandlerAdapter;
 import io.netty.channel.embedded.EmbeddedChannel;
+import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
@@ -49,6 +53,7 @@ import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
 import net.minecraft.core.RegistryAccess;
+import net.minecraft.core.UUIDUtil;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.GameTest;
@@ -56,8 +61,13 @@ import net.minecraft.gametest.framework.GameTestAssertException;
 import net.minecraft.gametest.framework.GameTestBatch;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
+import net.minecraft.nbt.DoubleTag;
+import net.minecraft.nbt.FloatTag;
 import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.ListTag;
+import net.minecraft.nbt.NbtIo;
 import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.NbtUtils;
 import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.Connection;
@@ -100,6 +110,7 @@ import net.minecraft.world.level.ChunkPos;
 import net.minecraft.world.level.Level;
 import net.minecraft.world.level.block.Blocks;
 import net.minecraft.world.level.block.entity.ChestBlockEntity;
+import net.minecraft.world.level.storage.LevelResource;
 import net.minecraft.world.level.storage.loot.functions.LootItemFunctionType;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.BlockHitResult;
@@ -124,6 +135,28 @@ public class SeamGameTests {
     // "no seamkit in the tag" check stays. The real with/without comparison is Task 15.
     private static final boolean COEXISTENCE = Boolean.getBoolean("seamkit.test.coexistence");
     private static final Logger LOGGER = LoggerFactory.getLogger("seamkit_testmod");
+    /**
+     * R317, R318: where every player the GameTests create joins, high in the air. Without it a player joins at the
+     * world spawn plus vanilla's random spawn radius ({@code ServerPlayer}'s constructor), which can be inside
+     * another test's area and block a block placement there.
+     *
+     * <p>The GameTest grid starts at (0, -60, 0) and grows towards +x and +z ({@code GameTestServer#startTests},
+     * {@code GameTestBatchRunner}), on both loaders, and the framework clears at most 3 blocks around each test's
+     * structure. The worlds differ: on Forge the GameTest server uses the normal dedicated-server world (noise
+     * terrain from a random seed), so the tests run in cleared rooms underground near y -60 to -38; on Fabric the
+     * world is flat, with the floor at y -60. Mob spawning is off on both (Fabric's GameTest world has it off; the
+     * Forge test mod turns it off when a GameTest server starts, R320). At y 200 this point is above Fabric's flat
+     * floor and more than 128 blocks from every test room, the farthest a monster spawns from a player. On Forge the
+     * terrain can reach y 200 on some seeds; a player parked inside a block there does no harm, because mock players
+     * are never ticked.
+     *
+     * <p>Chunk (-2, -2) holds it. Both worlds have their spawn at chunk (0, 0) (level.dat: Forge (0, 60, 0), Fabric
+     * (0, 0, 0)), and vanilla keeps the chunks within 11 of the spawn chunk loaded ({@code TicketType.START}), so it
+     * is always loaded. Mock players are not ticked (their connections are not on the server's connection list), so
+     * they do not fall. Tests that need a player somewhere move it there themselves ({@link #placeMockPlayer},
+     * {@code teleportTo}).
+     */
+    private static final Vec3 PARKING = new Vec3(-16.5D, 200.0D, -16.5D);
 
     @GameTest(template = "empty")
     public static void kitLoads(GameTestHelper h) {
@@ -518,6 +551,12 @@ public class SeamGameTests {
         ServerGamePacketListenerImpl listener = respawning.connection;
         listener.handleCustomPayload(serverbound(Ping.TYPE.id(), PING_INDEX, "respawn-1", false));
         listener.player = h.getLevel().getServer().getPlayerList().respawn(respawning, false);
+        // The respawn put the new player at the world spawn plus the random spawn radius; it goes back to the parking
+        // position at once, in this same server-thread call, so no other test can meet it there (R317).
+        placeMockPlayer(listener.player, PARKING);
+        // The gate's join-line check cannot see a respawn, so the position is checked here.
+        h.assertTrue(listener.player.position().equals(PARKING),
+                "the respawned mock should be parked at " + PARKING + ", is at " + listener.player.position());
         // ping_net first: its pong is written on the sending thread before the ping is even received, so the two
         // threads never write to the in-memory channel at the same time. The thread is created on the server
         // thread and so joins its thread group, which Forge takes as the server side, as for netty's own threads.
@@ -1557,6 +1596,8 @@ public class SeamGameTests {
      * off (set just before, on the server thread, and restored at once). The login is not ticked.
      */
     private static LoginConnection hello(MinecraftServer server, String name) {
+        // Before anything that needs closing is built, so a failure here leaves nothing open.
+        parkLoginPlayer(server, name);
         Connection connection = new Connection(PacketFlow.SERVERBOUND);
         EmbeddedChannel channel = new EmbeddedChannel(connection);
         // Fabric's first login tick sends the compression packet; once it is written, vanilla puts its compression
@@ -1579,6 +1620,45 @@ public class SeamGameTests {
             throw e;
         }
         return login;
+    }
+
+    /**
+     * R317: makes a login's player join at {@link #PARKING} if vanilla accepts the login. Vanilla creates that player
+     * itself ({@code PlayerList#getPlayerForLogin}) and places it at once, so the position goes in where vanilla
+     * reads it: the player's data file in the world, {@code playerdata/<uuid>.dat}, which
+     * {@code PlayerList#placeNewPlayer} loads before its join line. The uuid is the one vanilla gives a login without
+     * authentication ({@code UUIDUtil#createOfflinePlayerUUID} of the name). The file holds the position, zero motion
+     * and rotation, the overworld and the current data version; every other field is absent. Fields vanilla reads
+     * only when present keep a new player's value; the few it reads unconditionally become 0, so fire ticks are 0
+     * where a new player has -20 (the enchantment seed also reads as 0, and vanilla then draws a random one, as for a
+     * new player). The player is never ticked, so this does not matter.
+     */
+    private static void parkLoginPlayer(MinecraftServer server, String name) {
+        CompoundTag data = new CompoundTag();
+        ListTag pos = new ListTag();
+        pos.add(DoubleTag.valueOf(PARKING.x));
+        pos.add(DoubleTag.valueOf(PARKING.y));
+        pos.add(DoubleTag.valueOf(PARKING.z));
+        data.put("Pos", pos);
+        ListTag motion = new ListTag();
+        motion.add(DoubleTag.valueOf(0.0D));
+        motion.add(DoubleTag.valueOf(0.0D));
+        motion.add(DoubleTag.valueOf(0.0D));
+        data.put("Motion", motion);
+        ListTag rotation = new ListTag();
+        rotation.add(FloatTag.valueOf(0.0F));
+        rotation.add(FloatTag.valueOf(0.0F));
+        data.put("Rotation", rotation);
+        data.putString("Dimension", Level.OVERWORLD.location().toString());
+        NbtUtils.addCurrentDataVersion(data);
+        Path dir = server.getWorldPath(LevelResource.PLAYER_DATA_DIR);
+        Path file = dir.resolve(UUIDUtil.createOfflinePlayerUUID(name) + ".dat");
+        try {
+            Files.createDirectories(dir);
+            NbtIo.writeCompressed(data, file.toFile());
+        } catch (IOException e) {
+            throw new UncheckedIOException("could not write the parking position for login " + name, e);
+        }
     }
 
     /**
@@ -1729,6 +1809,8 @@ public class SeamGameTests {
             Map<String, String> remoteVersions) {
         MinecraftServer server = level.getServer();
         ServerPlayer player = new ServerPlayer(server, level, new GameProfile(UUID.randomUUID(), name));
+        // Parked before it joins, so vanilla's join line already shows the parking position (R317).
+        player.moveTo(PARKING.x, PARKING.y, PARKING.z, 0.0F, 0.0F);
         Connection connection = new Connection(PacketFlow.SERVERBOUND);
         // Registering the handler activates the channel, which hands the connection its channel.
         EmbeddedChannel channel = new EmbeddedChannel(connection);

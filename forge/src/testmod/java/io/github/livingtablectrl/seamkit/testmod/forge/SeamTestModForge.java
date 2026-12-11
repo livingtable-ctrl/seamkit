@@ -7,15 +7,18 @@ import io.github.livingtablectrl.seamkit.testmod.NoteTestBlockEntity;
 import io.github.livingtablectrl.seamkit.testmod.SeamGameTests;
 import io.github.livingtablectrl.seamkit.testmod.SeamTestMod;
 import net.minecraft.core.registries.Registries;
+import net.minecraft.gametest.framework.GameTestServer;
 import net.minecraft.server.level.ServerPlayer;
 import net.minecraft.world.item.BlockItem;
 import net.minecraft.world.item.Item;
+import net.minecraft.world.level.GameRules;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.entity.BlockEntityType;
 import net.minecraftforge.api.distmarker.Dist;
 import net.minecraftforge.common.MinecraftForge;
 import net.minecraftforge.event.RegisterGameTestsEvent;
 import net.minecraftforge.event.entity.player.PlayerEvent;
+import net.minecraftforge.event.server.ServerStartingEvent;
 import net.minecraftforge.eventbus.api.IEventBus;
 import net.minecraftforge.eventbus.api.SubscribeEvent;
 import net.minecraftforge.fml.common.Mod;
@@ -62,6 +65,16 @@ public final class SeamTestModForge {
         MinecraftForge.EVENT_BUS.addListener((PlayerEvent.PlayerLoggedInEvent event) -> {
             if (event.getEntity() instanceof ServerPlayer player) {
                 SeamTestMod.playerJoined(player);
+            }
+        });
+        // R320: Forge's GameTest servers (runGameTestServer, runCoexistenceGameTestServer) run the normal world, where
+        // the doMobSpawning game rule is on; Fabric's GameTest world has it off. ServerStartingEvent is fired at the
+        // end of GameTestServer#initServer, after the world is loaded and before its first tick, which is where the
+        // tests start, so mobs never spawn during the tests. Only a GameTest server is changed: the servers of CI's
+        // runtime and compat jobs, which also load this mod, keep vanilla's rules.
+        MinecraftForge.EVENT_BUS.addListener((ServerStartingEvent event) -> {
+            if (event.getServer() instanceof GameTestServer server) {
+                server.getGameRules().getRule(GameRules.RULE_DOMOBSPAWNING).set(false, server);
             }
         });
         if (FMLEnvironment.dist == Dist.CLIENT) {

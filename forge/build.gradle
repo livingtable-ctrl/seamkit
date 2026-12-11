@@ -305,3 +305,20 @@ tasks.register('compatJars', Copy) {
     from(reobfBystanderJar.flatMap { it.archiveFile })
     into(layout.buildDirectory.dir('compat-jars'))
 }
+
+// ---- Connector check (R311, R312) ----
+// ./gradlew :forge:connectorCheckJars copies the production jars of Sinytra Connector and Forgified Fabric API, at the
+// versions in gradle.properties, from the Modrinth Maven repository above into build/connector-check/mods, as
+// published: a detached configuration, so nothing remaps them (the coexistence runs use remapped copies).
+// .github/scripts/connector-check.sh then boots the installed Forge server with them, with and without the kit's
+// Fabric jar. Not part of check or build.
+def connectorCheckMods = configurations.detachedConfiguration(
+        dependencies.create("maven.modrinth:connector:${coexist_connector_version}"),
+        dependencies.create("maven.modrinth:forgified-fabric-api:${coexist_forgified_fabric_api_version}"))
+connectorCheckMods.transitive = false
+tasks.register('connectorCheckJars', Sync) {
+    group = 'verification'
+    description = 'Copies the Connector and Forgified Fabric API jars into build/connector-check/mods.'
+    from(connectorCheckMods)
+    into(layout.buildDirectory.dir('connector-check/mods'))
+}

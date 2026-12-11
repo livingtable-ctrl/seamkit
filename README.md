@@ -1,13 +1,27 @@
 # Seam Kit
 
-Seam Kit gives mods backported to Minecraft 1.20.1 loader-neutral stand-ins for 1.21 APIs. It runs on Forge 47.x
-(including NeoForge 47.1.x, which boots the Forge jar) and on Fabric with Fabric API 0.92.6 or newer.
+Seam Kit gives mods backported to Minecraft 1.20.1 loader-neutral stand-ins for 1.21 APIs. It runs on Forge 47.1.3
+or newer (including NeoForge 47.1.x, which boots the Forge jar) and on Fabric with Fabric API 0.92.6 or newer.
 
 > **0.x is unstable.** Every 0.x minor release is breaking. Depend on a range such as `[0.1,0.2)`.
 
 The kit uses no mixins and no interface injection, and it does nothing until another mod calls into it.
 
 Design: [the Seam Kit design spec](docs/specs/2026-11-30-seam-kit-design.md) (revision 2, approved).
+
+## Using Seam Kit
+
+How to depend on the kit, with examples: [docs/usage.md](docs/usage.md). What changed in each release:
+[CHANGELOG.md](CHANGELOG.md).
+
+The Maven coordinates, version `0.1.0+1.20.1`:
+
+- `io.github.livingtable-ctrl:seamkit-common` (the API, for compiling a multiloader `common` module)
+- `io.github.livingtable-ctrl:seamkit-forge` (the Forge mod jar, also for NeoForge 47.1.x)
+- `io.github.livingtable-ctrl:seamkit-fabric` (the Fabric mod jar)
+
+There is no public Maven repository: build them with `./gradlew publishToMavenLocal`, or download the jars from the
+GitHub Release.
 
 ## Building
 
@@ -71,9 +85,9 @@ channel version; GameTest runs refuse the alt variant.
 
 Whenever the kit's server-side join check refuses a player, the server logs `Seam Kit refused <name>: <text>` at INFO
 on the `seamkit` logger just before disconnecting with exactly `<text>` (on Forge `<name>` is the player's name; on
-Fabric, which refuses during login, it is the login's user name as vanilla's own login lines show it, the game profile
-and the address), and the `mismatch`, `vanilla-kit` and Fabric `noclient` checks look for that line, because vanilla
-1.20.1 can log a Forge disconnect as plain "Disconnected" without its reason.
+Fabric, which refuses during login, it is the login's user name, `ServerLoginPacketListenerImpl#getUserName`: the
+game profile and the address, or the address alone), and the `mismatch`, `vanilla-kit` and Fabric `noclient` checks
+look for that line, because vanilla 1.20.1 can log a Forge disconnect as plain "Disconnected" without its reason.
 
 On Forge a client missing a kit-using mod that registers content is refused by Forge's registry check first ("Failed
 to synchronize registry data from server"), so the Forge `noclient` job checks that refusal; the kit's text shows
@@ -90,9 +104,25 @@ API 0.92.6.
 
 ## Release checklist
 
-- Manual: with Sinytra Connector and the Fabric build of Seam Kit installed next to Forge, the game must stop at
-  startup with "seamkit-fabric is running under Sinytra Connector next to Forge; install only the Forge build of
-  Seam Kit (seamkit-forge)." There is no automated test for this.
+- Automatic (CI job `connector-forge`): with Sinytra Connector, Forgified Fabric API and the Fabric build of Seam
+  Kit installed on a Forge dedicated server, the server must stop at startup with "seamkit-fabric is running under
+  Sinytra Connector next to Forge; install only the Forge build of Seam Kit (seamkit-forge)." The same server
+  without the kit must start. Locally:
+
+  ```
+  ./gradlew :forge:installSilentcheckServer :forge:connectorCheckJars :fabric:remapJar
+  bash .github/scripts/connector-check.sh .gradle/seamkit-silentcheck/forge-1.20.1-47.1.3 \
+      forge/build/connector-check/mods
+  ```
+
+  It needs Java 17 (`JAVA_HOME`, else `java` on the PATH). The planted fault, which CI also runs: with the
+  bystander test mod's Fabric jar, which refuses nothing, in place of the kit, the `kit` case must fail:
+
+  ```
+  ./gradlew :fabric:remapBystanderJar
+  bash .github/scripts/check-connector-planted.sh .gradle/seamkit-silentcheck/forge-1.20.1-47.1.3 \
+      forge/build/connector-check/mods
+  ```
 
 ## Build skeleton
 

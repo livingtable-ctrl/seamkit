@@ -374,9 +374,9 @@ class VerifyNoMixinsTaskTest {
 
     @Test
     void verifyReportCheckCatchesMissingStaleOrIncompleteReport() throws IOException {
-        Path jar = jar("seamkit-forge-1.20.1-0.1.0+1.20.1.jar", base());
+        Path jar = jar("seamkit-forge-0.1.0+1.20.1.jar", base());
         Path report = dir.resolve("verifyNoMixins.txt");
-        String line = "clean build/libs/seamkit-forge-1.20.1-0.1.0+1.20.1.jar"
+        String line = "clean build/libs/seamkit-forge-0.1.0+1.20.1.jar"
                 + " (self-test: 8 of 8 planted faults caught)";
         assertTrue(reportProblem(report, jar) != null, "a missing report must be a problem");
         Files.writeString(report, "clean build/libs/other.jar (self-test: 8 of 8 planted faults caught)\n");

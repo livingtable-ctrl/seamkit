@@ -140,7 +140,7 @@ start() {
     fi
 
     # The case's server mods.
-    local kit="seamkit-$loader-$mc-$version.jar"
+    local kit="seamkit-$loader-$version.jar"
     local testmod="seamkit_testmod-$loader-$version.jar"
     local testmod_alt="seamkit_testmod-$loader-$version-alt.jar"
     local bystander="seamkit_bystander-$loader-$version.jar"
