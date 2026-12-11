@@ -63,4 +63,20 @@ public interface LoaderTestHooks {
      */
     List<Future<?>> startLoginQueries(MinecraftServer server, ServerLoginPacketListenerImpl listener,
             List<ResourceLocation> queried);
+
+    /**
+     * Runs the action and counts the calls of {@code isDamageable(ItemStack)} on the test mod's stack counter item
+     * ({@link SeamTestMod#STACK_COUNTER_PATH}) made on the calling thread meanwhile. On Forge every {@code ItemStack}
+     * constructor that builds a stack from an item or a tag makes that call (only the one behind
+     * {@code ItemStack.EMPTY} does not), so a stack of the item being built always counts. Forge 47.1.3 gathers item
+     * capabilities lazily, so building a stack fires no {@code AttachCapabilitiesEvent}, and the count does not use it.
+     * Building a stack is what runs a mod item's own code on data a client sent.
+     *
+     * @param action the action, run on the calling thread
+     * @return on Forge, the number of those calls: 0 when no stack of the counter item was built and nothing else
+     *     asked whether one is damageable, and at least 1 for each stack of it built
+     * @throws UnsupportedOperationException on Fabric, which has no such hook (the unit tests' profile lookup
+     *     recorder covers Fabric)
+     */
+    int countItemStacksBuilt(Runnable action);
 }

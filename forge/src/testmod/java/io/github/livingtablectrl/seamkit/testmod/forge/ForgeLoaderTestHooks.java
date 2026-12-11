@@ -44,4 +44,10 @@ final class ForgeLoaderTestHooks implements LoaderTestHooks {
             List<ResourceLocation> queried) {
         throw new UnsupportedOperationException(NO_LOGIN_CHECK);
     }
+
+    /** Counts through the test mod's stack counter item. */
+    @Override
+    public int countItemStacksBuilt(Runnable action) {
+        return StackCountingItem.count(action);
+    }
 }

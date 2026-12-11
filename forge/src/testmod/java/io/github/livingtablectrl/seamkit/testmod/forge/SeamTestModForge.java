@@ -44,6 +44,8 @@ public final class SeamTestModForge {
             SeamTestMod.noteBlockItemCreated(created);
             return created;
         });
+        // R281: the stack counter, which the style GameTest names in its hover events (Forge only).
+        ITEMS.register(SeamTestMod.STACK_COUNTER_PATH, StackCountingItem::new);
         SeamTestMod.NOTE_BLOCK.bind(block);
         SeamTestMod.NOTE_BLOCK_ENTITY.bind(blockEntity);
         SeamTestMod.NOTE_BLOCK_ITEM.bind(item);

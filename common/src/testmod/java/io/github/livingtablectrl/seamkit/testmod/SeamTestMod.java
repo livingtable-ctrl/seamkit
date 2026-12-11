@@ -47,6 +47,12 @@ public final class SeamTestMod {
     /** The registry path of the note test block, its block entity type and its item. */
     public static final String NOTE_BLOCK_PATH = "note_block_test";
 
+    /**
+     * The registry path of the stack counter item, which the Forge entrypoint alone registers: it counts the stacks
+     * of it built while {@link LoaderTestHooks#countItemStacksBuilt} runs.
+     */
+    public static final String STACK_COUNTER_PATH = "stack_counter";
+
     /** The note component, held by the note test block's item. */
     public static final DataComponentType<Note> NOTE = Components.register(id("note"),
             b -> b.persistent(Note.CODEC).networkSynchronized(Note.STREAM_CODEC));

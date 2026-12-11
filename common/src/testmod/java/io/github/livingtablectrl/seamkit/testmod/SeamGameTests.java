@@ -1,6 +1,12 @@
 package io.github.livingtablectrl.seamkit.testmod;
 
+import com.google.gson.JsonObject;
+import com.google.gson.JsonParser;
 import com.mojang.authlib.GameProfile;
+import com.mojang.serialization.DataResult;
+import com.mojang.serialization.JsonOps;
+import io.github.livingtablectrl.seamkit.codec.RegistryFriendlyByteBuf;
+import io.github.livingtablectrl.seamkit.codec.SeamCodecs;
 import io.github.livingtablectrl.seamkit.compat.Ids;
 import io.github.livingtablectrl.seamkit.component.Components;
 import io.github.livingtablectrl.seamkit.component.CopyComponentsFunction;
@@ -42,6 +48,7 @@ import javax.annotation.Nullable;
 import net.minecraft.commands.CommandSourceStack;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.Direction;
+import net.minecraft.core.RegistryAccess;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.gametest.framework.AfterBatch;
 import net.minecraft.gametest.framework.GameTest;
@@ -50,10 +57,14 @@ import net.minecraft.gametest.framework.GameTestBatch;
 import net.minecraft.gametest.framework.GameTestHelper;
 import net.minecraft.nbt.CompoundTag;
 import net.minecraft.nbt.IntTag;
+import net.minecraft.nbt.NbtOps;
+import net.minecraft.nbt.StringTag;
 import net.minecraft.nbt.Tag;
 import net.minecraft.network.Connection;
 import net.minecraft.network.FriendlyByteBuf;
 import net.minecraft.network.chat.Component;
+import net.minecraft.network.chat.HoverEvent;
+import net.minecraft.network.chat.Style;
 import net.minecraft.network.protocol.PacketFlow;
 import net.minecraft.network.protocol.game.ClientboundCustomPayloadPacket;
 import net.minecraft.network.protocol.game.ClientboundDisconnectPacket;
@@ -1008,6 +1019,142 @@ public class SeamGameTests {
                 "the unknown id gone_mod:x did not survive the chest save and reload: " + tag);
         h.succeed();
     }
+
+    /** The start of the message the style GameTest fails with when decoding built an item stack. */
+    private static final String STACKS_BUILT_TEXT = "item stacks of the stack counter built while decoding a style: ";
+
+    // Task 19 (R281): decoding a style never builds an item stack from client data, so no mod item's code runs on
+    // it. Each input carries a legacy show_item, which vanilla 1.20.1 reads by building the stack; the kit rewrites
+    // it to the contents form at four sites (the read in refusedHover, the final read in readStyle, legacySnbt, and
+    // the name in contentsEvent), and dropping any one of them builds a stack for one of these inputs. On Forge the
+    // test mod's stack counter item counts the stacks of it built; Fabric has no such hook, so there the test checks
+    // the decodes only.
+    @GameTest(template = "empty")
+    public static void styleHoverBuildsNoItemStack(GameTestHelper h) {
+        boolean forge = Services.PLATFORM.loaderName().equals("forge");
+        ResourceLocation item = forge ? SeamTestMod.id(SeamTestMod.STACK_COUNTER_PATH)
+                : new ResourceLocation("minecraft", "stone");
+        h.assertTrue(BuiltInRegistries.ITEM.containsKey(item), "the item " + item + " is not registered");
+        LoaderTestHooks hooks = SeamTestMod.LOADER_HOOKS.get();
+        JsonObject legacy = legacyShowItem(item);
+        if (forge) {
+            // Positive control: vanilla's own legacy reader builds the stack, and the counter sees it.
+            int built = hooks.countItemStacksBuilt(() -> HoverEvent.deserialize(legacy));
+            h.assertTrue(built >= 1, "control: vanilla's legacy show_item reader built " + built
+                    + " counted stacks of " + item + "; the counter cannot see a stack being built");
+        }
+        RegistryAccess access = h.getLevel().registryAccess();
+        for (Map.Entry<String, String> input : styleHoverInputs(legacy).entrySet()) {
+            Runnable decode = () -> assertStyleHoverDecodes(input.getKey(), input.getValue(), item, access);
+            if (forge) {
+                int built = hooks.countItemStacksBuilt(decode);
+                h.assertTrue(built == 0, STACKS_BUILT_TEXT + built + " (expected 0) for the " + input.getKey());
+            } else {
+                decode.run();
+            }
+        }
+        h.succeed();
+    }
+
+    /** A show_item hover event for one of the item, in the legacy form (a value holding SNBT). */
+    private static JsonObject legacyShowItem(ResourceLocation item) {
+        JsonObject hover = new JsonObject();
+        hover.addProperty("action", "show_item");
+        hover.addProperty("value", "{id:\"" + item + "\",Count:1b}");
+        return hover;
+    }
+
+    /**
+     * Style JSON whose hover names the item through a legacy show_item, by name: at the top, which reaches the read in
+     * refusedHover and the final read in readStyle; inside the value of a legacy show_item, which reaches legacySnbt;
+     * inside the name of a legacy show_entity, which reaches the name's rewrite in contentsEvent; and inside the value
+     * of a legacy show_text, which has no site of its own (legacySnbt never runs for show_text): it reaches the same
+     * two sites as the first input, one level down.
+     */
+    private static Map<String, String> styleHoverInputs(JsonObject legacy) {
+        JsonObject itemValue = new JsonObject();
+        itemValue.addProperty("text", legacy.get("value").getAsString());
+        itemValue.add("hoverEvent", legacy);
+        JsonObject inItem = new JsonObject();
+        inItem.addProperty("action", "show_item");
+        inItem.add("value", itemValue);
+        JsonObject textValue = new JsonObject();
+        textValue.addProperty("text", "tip");
+        textValue.add("hoverEvent", legacy);
+        JsonObject inText = new JsonObject();
+        inText.addProperty("action", "show_text");
+        inText.add("value", textValue);
+        // The name is JSON text inside the SNBT: no walk over the style's JSON sees the legacy show_item in it.
+        JsonObject entityName = new JsonObject();
+        entityName.addProperty("text", "n");
+        entityName.add("hoverEvent", legacy);
+        JsonObject inName = new JsonObject();
+        inName.addProperty("action", "show_entity");
+        inName.addProperty("value", "{type:\"minecraft:pig\",id:\"" + STYLE_ENTITY_ID + "\",name:"
+                + StringTag.quoteAndEscape(entityName.toString()) + "}");
+        Map<String, JsonObject> hovers = new LinkedHashMap<>();
+        hovers.put("legacy show_item", legacy);
+        hovers.put("legacy show_item in a legacy show_item's value", inItem);
+        hovers.put("legacy show_item in a legacy show_entity's name", inName);
+        hovers.put("legacy show_item in a legacy show_text's value (no site of its own)", inText);
+        Map<String, String> inputs = new LinkedHashMap<>();
+        hovers.forEach((name, hover) -> {
+            JsonObject style = new JsonObject();
+            style.addProperty("text", "");
+            style.add("hoverEvent", hover);
+            inputs.put(name, style.toString());
+        });
+        return inputs;
+    }
+
+    /**
+     * Decodes the style JSON with {@code SeamCodecs.STYLE_CODEC} (JSON ops) and {@code SeamCodecs.STYLE} (from a
+     * buffer holding the JSON as NBT); each must succeed, and the hover must name the item.
+     */
+    private static void assertStyleHoverDecodes(String name, String json, ResourceLocation item,
+            RegistryAccess access) {
+        DataResult<Style> read = SeamCodecs.STYLE_CODEC.parse(JsonOps.INSTANCE, JsonParser.parseString(json));
+        Style viaCodec = read.result().orElseThrow(() -> new GameTestAssertException("STYLE_CODEC refused the "
+                + name + ": " + read.error().map(DataResult.PartialResult::message).orElse("")));
+        RegistryFriendlyByteBuf buf = new RegistryFriendlyByteBuf(Unpooled.buffer(), access);
+        Style viaStream;
+        try {
+            // STYLE carries the NBT the style codec writes; this is the JSON converted to NBT, as DFU converts it.
+            buf.writeNbt((CompoundTag) JsonOps.INSTANCE.convertTo(NbtOps.INSTANCE, JsonParser.parseString(json)));
+            viaStream = SeamCodecs.STYLE.decode(buf);
+        } catch (RuntimeException e) {
+            throw new GameTestAssertException("STYLE refused the " + name + ": " + e);
+        } finally {
+            buf.release();
+        }
+        for (Style style : List.of(viaCodec, viaStream)) {
+            String named = itemNamedBy(style.getHoverEvent());
+            if (!item.toString().equals(named)) {
+                throw new GameTestAssertException("the " + name + " decoded to a hover naming " + named + ", not "
+                        + item + ": " + style.getHoverEvent());
+            }
+        }
+    }
+
+    /**
+     * The id of the item a show_item hover names, read from its JSON so no stack is built; for a show_text hover, the
+     * item its text's own hover names, and for a show_entity hover, the item its name's hover names. Null otherwise.
+     */
+    @Nullable
+    private static String itemNamedBy(@Nullable HoverEvent hover) {
+        if (hover == null) {
+            return null;
+        }
+        if (hover.getAction() == HoverEvent.Action.SHOW_ITEM) {
+            return hover.serialize().getAsJsonObject("contents").get("id").getAsString();
+        }
+        HoverEvent.EntityTooltipInfo entity = hover.getValue(HoverEvent.Action.SHOW_ENTITY);
+        Component text = entity != null ? entity.name : hover.getValue(HoverEvent.Action.SHOW_TEXT);
+        return text == null ? null : itemNamedBy(text.getStyle().getHoverEvent());
+    }
+
+    /** The entity id the style GameTest's legacy show_entity input names. */
+    private static final String STYLE_ENTITY_ID = "01234567-89ab-cdef-0123-456789abcdef";
 
     /**
      * The players tracking an entity, read on the server thread. A backend that throws here fails the test with a

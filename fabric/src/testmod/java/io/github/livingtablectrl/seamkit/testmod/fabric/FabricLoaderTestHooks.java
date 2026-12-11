@@ -83,6 +83,12 @@ final class FabricLoaderTestHooks implements LoaderTestHooks {
         return waits;
     }
 
+    /** Fabric has no hook in item stack construction; the unit tests' profile lookup recorder covers Fabric. */
+    @Override
+    public int countItemStacksBuilt(Runnable action) {
+        throw new UnsupportedOperationException("Fabric has no hook that sees item stacks being built");
+    }
+
     /** A login packet sender that records the channel of each query and sends nothing. */
     private static final class RecordingSender implements PacketSender {
         private final List<ResourceLocation> queried;

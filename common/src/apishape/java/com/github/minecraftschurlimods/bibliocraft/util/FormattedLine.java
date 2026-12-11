@@ -17,6 +17,7 @@ import net.minecraft.network.chat.Style;
 import io.github.livingtablectrl.seamkit.codec.ByteBufCodecs;
 import io.github.livingtablectrl.seamkit.codec.StreamCodec;
 import net.minecraft.util.ExtraCodecs;
+import io.github.livingtablectrl.seamkit.codec.SeamCodecs;
 
 public record FormattedLine(String text, Style style, int size, Mode mode, Alignment alignment) {
     public static final int MIN_SIZE = 5;
@@ -24,7 +25,7 @@ public record FormattedLine(String text, Style style, int size, Mode mode, Align
     public static final Codec<FormattedLine> CODEC = RecordCodecBuilder.create(inst -> inst.group(
             Codec.STRING.fieldOf("text").forGetter(FormattedLine::text),
             // API-DIFF was: Style.Serializer.CODEC.fieldOf("style").forGetter(FormattedLine::style),
-            Style.FORMATTING_CODEC.fieldOf("style").forGetter(FormattedLine::style), // API-DIFF: `Style.Serializer.CODEC`
+            SeamCodecs.STYLE_CODEC.fieldOf("style").forGetter(FormattedLine::style), // API-DIFF: `Style.Serializer.CODEC`
             ExtraCodecs.intRange(MIN_SIZE, MAX_SIZE).fieldOf("size").forGetter(FormattedLine::size),
             Mode.CODEC.fieldOf("mode").forGetter(FormattedLine::mode),
             Alignment.CODEC.fieldOf("alignment").forGetter(FormattedLine::alignment)
@@ -32,7 +33,7 @@ public record FormattedLine(String text, Style style, int size, Mode mode, Align
     public static final StreamCodec<RegistryFriendlyByteBuf, FormattedLine> STREAM_CODEC = StreamCodec.composite(
             ByteBufCodecs.STRING_UTF8, FormattedLine::text,
             // API-DIFF was: Style.Serializer.TRUSTED_STREAM_CODEC, FormattedLine::style,
-            ByteBufCodecs.fromCodec(Style.FORMATTING_CODEC), FormattedLine::style, // API-DIFF: `Style.Serializer.TRUSTED_STREAM_CODEC`
+            SeamCodecs.STYLE, FormattedLine::style, // API-DIFF: `Style.Serializer.TRUSTED_STREAM_CODEC`
             ByteBufCodecs.INT, FormattedLine::size,
             Mode.STREAM_CODEC, FormattedLine::mode,
             Alignment.STREAM_CODEC, FormattedLine::alignment,
