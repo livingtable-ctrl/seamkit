@@ -99,10 +99,62 @@ jobs:
             echo "run/mods must hold exactly ${kit_jar} and ${testmod_jar}"
             exit 1
           fi
+      # The planted faults of the apt script's check, one per cause it names (see the script's header). For each,
+      # the script must install nothing and stop with exit code 1 and, as its last line, that cause. no-ubuntu-archive
+      # is run 48714332586's runner, whose apt-get update reached only packages.microsoft.com: the expected line must
+      # name that URI, which shows that real apt read the planted, Microsoft-only package lists (kept in a temporary
+      # directory). update-timeout must stop after its 5 s limit without a second try, which plants both the time
+      # limit and the no-retry deadline. update-failure and apt-cache-failure must also show apt's own error for their
+      # planted hook and source list. Only missing-candidate refreshes the runner's own lists, as the real install
+      # does next anyway; apt's update hooks (command-not-found, appstream) may refresh their own data. Worst case,
+      # each refresh stops at its limit plus 10 s: no-ubuntu-archive (60 s limit) 70 + 20 + 70 s, missing-candidate
+      # (150 s limit, no second try after 120 s) 119 + 20 + 160 s, update-timeout 15 s, update-failure and
+      # apt-cache-failure each 20 s plus two refreshes without sources, about 30 s: about 535 s in all, within the
+      # step's 10 minutes. Once, in this job only.
+      - name: Run the apt check's planted faults
+        timeout-minutes: 10
+        run: |
+          set -uo pipefail
+          prefix='^install-apt-packages\.sh: '
+          tries='\(try 2 of 2, [0-9]+ s\); '
+          failed=0
+          for fault in no-ubuntu-archive update-failure update-timeout apt-cache-failure missing-candidate; do
+            apt_error='.'
+            case "${fault}" in
+              no-ubuntu-archive)
+                ms='https://packages\.microsoft\.com/[^ )]*'
+                caught="${prefix}apt-get update fetched no Ubuntu archive index \(indexes only from: ${ms}( ${ms})*\) "
+                caught+="${tries}" ;;
+              update-failure)
+                caught="${prefix}apt-get update failed with exit code 100 ${tries}"
+                apt_error='^E: Problem executing scripts APT::Update::Pre-Invoke' ;;
+              update-timeout) caught="${prefix}apt-get update did not finish within 5 s \(try 1 of 2, [0-9]+ s\); " ;;
+              apt-cache-failure)
+                caught="${prefix}apt-cache policy failed with exit code [1-9][0-9]* ${tries}"
+                apt_error='^E: .*malformed\.list' ;;
+              # A slow real refresh may leave no time for a second try.
+              missing-candidate)
+                caught="${prefix}no install candidate for seamkit-no-such-package( \(apt-cache exit code [0-9]+\))?, "
+                caught+='although the Ubuntu archive is indexed \(try [12] of 2, [0-9]+ s\); ' ;;
+            esac
+            log="${RUNNER_TEMP}/apt-planted-${fault}.log"
+            status=0
+            bash .github/scripts/install-apt-packages.sh --plant "${fault}" > "${log}" 2>&1 || status=$?
+            cat "${log}"
+            last=$(tail -n 1 "${log}")
+            if [ "${status}" -eq 1 ] && grep -Eq "${caught}" <<< "${last}" && grep -Eq "${apt_error}" "${log}"; then
+              echo "planted fault ${fault} caught"
+            else
+              echo "::error::the apt check missed its planted fault ${fault} (exit code ${status})"
+              failed=1
+            fi
+          done
+          exit "${failed}"
       # The action apt-installs the packages below before it starts the game. They are installed here first, so the
       # action's install has nothing left to do: with fresh package lists (a stale list gave a 404 and exit code 100
       # in run 47274831516) and short network timeouts with retries (a slow mirror stretched the action's install to
-      # 9 min 52 s in run 47275794177, until apt gave up on it and fetched from archive.ubuntu.com).
+      # 9 min 52 s in run 47275794177, until apt gave up on it and fetched from archive.ubuntu.com). The script also
+      # checks that the refresh reached the Ubuntu archive (run 48714332586) before it installs anything.
       - name: Install the game's apt packages
         timeout-minutes: 6
         run: bash .github/scripts/install-apt-packages.sh
