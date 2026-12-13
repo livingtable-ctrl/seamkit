@@ -172,16 +172,17 @@ The owner left these to the assistant. Each is a ruling, recorded on 2026-11-30.
 - Gate commands run under bash, never `cmd.exe`.
 - The "no username or local paths" scan is automatic. It looks the username up at run time, so it is never written to a file. It tests itself on a planted path, and it runs before every commit (staged files) and every push (all history).
 - Implementers run the unit tests and the build only. The controller runs the Forge and Fabric GameTests during its own verification.
-- Review findings are rated on five levels:
-  - **Critical:** item data loss or corruption, a crash or kick loop, or a break of a Hard rule (mixins, zero-effect, copied code, a local path or username in a commit).
-  - **High:** wrong behaviour, a missed requirement, a gap against any rule in this file, or a check that cannot fail.
-  - **Medium:** works but is fragile: an unhandled edge case, a missing test for a stated case, a misleading error.
-  - **Low:** wording, Javadoc, naming, formatting, line length.
-  - **Informational:** a note, not a defect. It is recorded, and acted on if it points at one.
-- Every review dispatch states that the rules in this file are requirements, so a gap against one is at least High.
-- Every Critical, High, Medium and Low finding is fixed. Nothing is deferred to a later review.
-  - Critical, High and Medium findings go through the full fix loop, with a fresh re-review each round.
-  - When a re-review finds only Low or Informational items, they are fixed in one final polish round, checked by a short scoped look instead of another full loop.
+- Review findings are rated on five levels. This is R23 from the project rule book, adopted by the owner on 2026-12-12, adapted for Seam Kit, with Coordinator 4's clarifications of 2026-12-12 05:24, which the owner can overrule.
+  - **Critical:** item or world data loss or corruption, a crash or kick loop, a break of a Hard rule (mixins, zero-effect, copied code, a local path or username in a commit), or a crafted packet or item that breaks a server. Fix it, then a fresh full review.
+  - **High:** wrong behaviour, a missed requirement, a gap against any rule in this file (except an edge case that fits the Info row), a check that cannot fail, or a fix that makes a check weaker than the committed version. Fix it, then a fresh full review.
+  - **Medium:** works but is fragile against a realistic mistake or, in shipped library code, open to crafted input that does not break a server; for example an unhandled edge case, a missing test for a stated case, or a misleading error. The reviewer names the realistic way a mistake happens; for crafted input, a player sending it is the realistic way. Fix it, then a fresh full review.
+  - **Low:** wording, comments, Javadoc, naming, formatting, line length, or a gate text that slightly over- or under-states its check. When a round finds only Low items: one polish round, then a short scoped check, then done. A new Low found by that check is fixed without another loop. A Low found alongside a higher finding is fixed in that fix round.
+  - **Info:** only for internal tools and checkers: an edge case that needs deliberately crafted input and has no realistic way to happen. It is logged on that tool's "accepted by design" list, with no fix round (a one-line fix may still be made). The list is re-read whenever the checker changes, and the gate text says the checker guards against mistakes, not deliberate evasion. The kit's shipped library code is never rated Info for crafted input, because players send crafted packets.
+- Every review dispatch states that the rules in this file are requirements, so a gap against one is at least High, except an edge case that fits the Info row.
+- A note that is not a defect is not a finding; it is listed separately and needs no fix.
+- Every finding except Info is fixed in the current loop; nothing is deferred to a later review.
+- Stop rule: when the same component gets a Medium or worse finding in three review rounds in a row, the controller stops the loop and brings the owner, through the coordinator, the pattern and the options, including a simpler design.
+- Every rating carries the reviewer's reason. The controller confirms or changes it (the coordinator, when it relays the finding), and says why. When unsure between two levels, the higher one applies, except where the Info row clearly fits.
 
 ### Lazy registration (the zero-effect rule)
 
